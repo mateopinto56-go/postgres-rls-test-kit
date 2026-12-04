@@ -1,0 +1,147 @@
+-- RLS tests in plain SQL (no extensions). Run with:  psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql
+-- Everything runs in ONE transaction that ends in ROLLBACK. Each check prints "ok ..." and the first failure aborts the
+-- file with a non-zero exit code. Data is arranged as superuser (RLS does not apply to superusers) and every assertion
+-- switches to a real, unprivileged role with SET LOCAL ROLE, which is the only way to test RLS honestly.
+\set ON_ERROR_STOP on
+set client_min_messages = notice;
+begin;
+
+create schema t;
+
+-- as_count(user, tenant, app_role, db_role, query, expected_rows, label)
+create function t.as_count(uid uuid, tid uuid, arole text, dbrole text, q text, expected bigint, label text) returns void language plpgsql as $$
+declare n bigint;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  execute format('set local role %I', dbrole);
+  execute format('select count(*) from (%s) s', q) into n;
+  reset role;
+  if n is distinct from expected then raise exception 'FAIL %: expected % row(s), got %', label, expected, n; end if;
+  raise notice 'ok   %', label;
+end $$;
+
+-- as_changes(user, tenant, app_role, query, expected_affected_rows, label) for INSERT/UPDATE/DELETE
+create function t.as_changes(uid uuid, tid uuid, arole text, q text, expected bigint, label text) returns void language plpgsql as $$
+declare n bigint;
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  set local role app_user;
+  execute q;
+  get diagnostics n = row_count;
+  reset role;
+  if n is distinct from expected then raise exception 'FAIL %: expected % affected row(s), got %', label, expected, n; end if;
+  raise notice 'ok   %', label;
+end $$;
+
+-- as_error(user, tenant, app_role, db_role, statement, expected_sqlstate, label): the statement MUST fail with that SQLSTATE
+create function t.as_error(uid uuid, tid uuid, arole text, dbrole text, q text, expected text, label text) returns void language plpgsql as $$
+declare got text := 'none';
+begin
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+    execute format('set local role %I', dbrole);
+    execute q;
+  exception when others then got := sqlstate;
+  end;
+  if got is distinct from expected then raise exception 'FAIL %: expected SQLSTATE %, got %', label, expected, got; end if;
+  raise notice 'ok   %', label;
+end $$;
+
+-- as_no_access(user, tenant, app_role, db_role, query, label): the query must be denied (SQLSTATE 42501) or return no rows
+create function t.as_no_access(uid uuid, tid uuid, arole text, dbrole text, q text, label text) returns void language plpgsql as $$
+declare n bigint := 0;
+begin
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+    execute format('set local role %I', dbrole);
+    execute format('select count(*) from (%s) s', q) into n;
+  exception when insufficient_privilege then n := 0;
+  end;
+  if n <> 0 then raise exception 'FAIL %: % row(s) visible', label, n; end if;
+  raise notice 'ok   %', label;
+end $$;
+
+-- Arrange (superuser): two tenants, users, projects and tasks.
+insert into tenants values ('a0000000-0000-0000-0000-000000000001', 'Tenant A'), ('b0000000-0000-0000-0000-000000000001', 'Tenant B');
+insert into users values
+  ('a1000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'alice@example.test'),
+  ('a2000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'adam@example.test'),
+  ('a3000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'admin-a@example.test'),
+  ('b1000000-0000-0000-0000-000000000001', 'b0000000-0000-0000-0000-000000000001', 'bob@example.test');
+insert into projects values
+  ('c1000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'Alice project'),
+  ('c2000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'Adam project'),
+  ('c3000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000001', 'b1000000-0000-0000-0000-000000000001', 'Bob project');
+insert into tasks (id, tenant_id, project_id, owner_id, title) values
+  ('d1000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'Alice 1'),
+  ('d1000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'Alice 2'),
+  ('d2000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000002', 'Adam 1'),
+  ('d3000000-0000-0000-0000-000000000004', 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'b1000000-0000-0000-0000-000000000001', 'Bob 1');
+
+\set A  '''a0000000-0000-0000-0000-000000000001'''
+\set B  '''b0000000-0000-0000-0000-000000000001'''
+\set ALICE '''a1000000-0000-0000-0000-000000000001'''
+\set ADAM  '''a2000000-0000-0000-0000-000000000002'''
+\set ADMINA '''a3000000-0000-0000-0000-000000000003'''
+\set BOB '''b1000000-0000-0000-0000-000000000001'''
+
+-- 1. Isolation between tenants and between members
+select t.as_count(:ALICE, :A, 'member', 'app_user', 'select 1 from tasks', 2, 'member sees only their own tasks (2 of 4)');
+select t.as_count(:ADAM,  :A, 'member', 'app_user', 'select 1 from tasks', 1, 'a colleague sees only their own task');
+select t.as_count(:BOB,   :B, 'member', 'app_user', 'select 1 from tasks', 1, 'a member of another tenant sees only their tenant');
+select t.as_count(:ALICE, :A, 'member', 'app_user', 'select 1 from projects', 1, 'member sees only their own project');
+select t.as_count(:ALICE, :A, 'member', 'app_user', 'select 1 from tenants', 1, 'a member sees only their own tenant row');
+select t.as_count(:ALICE, :A, 'member', 'app_user', 'select 1 from users', 3, 'a member sees the users of their tenant, not other tenants');
+select t.as_count(:ALICE, :A, 'member', 'app_user', $$select 1 from tasks where tenant_id = 'b0000000-0000-0000-0000-000000000001'$$, 0, 'filtering by another tenant id returns nothing');
+
+-- 2. Tenant admin
+select t.as_count(:ADMINA, :A, 'admin', 'app_user', 'select 1 from tasks', 3, 'tenant admin sees every task of the tenant');
+select t.as_count(:ADMINA, :A, 'admin', 'app_user', $$select 1 from tasks where tenant_id = 'b0000000-0000-0000-0000-000000000001'$$, 0, 'tenant admin sees nothing of another tenant');
+
+-- 3. Missing or foreign identity
+select t.as_count(null, null, null, 'app_user', 'select 1 from tasks', 0, 'no identity claims: no rows');
+select t.as_count(:ALICE, :B, 'member', 'app_user', 'select 1 from tasks', 0, 'a user id that does not belong to the claimed tenant sees nothing');
+select t.as_no_access(null, null, null, 'app_anon', 'select * from tasks', 'anonymous role cannot read tasks (denied or no rows)');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tasks', 'the anonymous role cannot read even with valid claims');
+
+-- 4. Writes: WITH CHECK and USING
+select t.as_changes(:ALICE, :A, 'member', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, 1, 'member can insert their own task');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'for adam')$$, '42501', 'member cannot create a task owned by someone else');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'cross')$$, '42501', 'member cannot insert into another tenant');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'x-project')$$, '23503', 'a task cannot reference a project of another tenant (composite foreign key)');
+select t.as_changes(:ADMINA, :A, 'admin', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'by admin')$$, 1, 'tenant admin can create a task for a member of the tenant');
+select t.as_changes(:ALICE, :A, 'member', $$update tasks set done = true where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot update a colleague task (0 rows)');
+select t.as_changes(:ALICE, :A, 'member', $$update tasks set done = true where title = 'Alice 1'$$, 1, 'member can update their own task');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002' where title = 'Alice 2'$$, '42501', 'member cannot hand a task to someone else (WITH CHECK on update)');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001' where title = 'Alice 2'$$, '42501', 'a row cannot be moved to another tenant');
+select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot delete a colleague task (0 rows)');
+select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where title = 'Alice 2'$$, 1, 'member can delete their own task');
+select t.as_changes(:ADMINA, :A, 'admin', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 1, 'tenant admin can delete any task of the tenant');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tenants values (gen_random_uuid(), 'rogue')$$, '42501', 'tables without a write grant stay read-only (tenants)');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$update users set email = 'x@example.test'$$, '42501', 'users cannot be modified through the API role');
+
+-- 5. Lint: every application table must have RLS enabled AND forced, and at least one policy
+do $$
+declare r record; bad text := '';
+begin
+  for r in select c.relname, c.relrowsecurity, c.relforcerowsecurity, (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as n
+           from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind = 'r' loop
+    if not r.relrowsecurity then bad := bad || ' ' || r.relname || '(RLS off)'; end if;
+    if not r.relforcerowsecurity then bad := bad || ' ' || r.relname || '(not forced)'; end if;
+    if r.n = 0 then bad := bad || ' ' || r.relname || '(no policy)'; end if;
+  end loop;
+  if bad <> '' then raise exception 'FAIL lint:%', bad; end if;
+  raise notice 'ok   every public table has RLS enabled, forced and at least one policy';
+end $$;
+
+-- 6. Lint: no privileges granted to PUBLIC on application tables
+do $$
+declare n int;
+begin
+  select count(*) into n from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC';
+  if n > 0 then raise exception 'FAIL lint: % grant(s) to PUBLIC on public tables', n; end if;
+  raise notice 'ok   no grants to PUBLIC on public tables';
+end $$;
+
+rollback;
+\echo ALL RLS TESTS PASSED

@@ -1,0 +1,32 @@
+English | [Español](README.es.md)
+
+# postgres-rls-test-kit
+
+A pure-SQL kit to **test PostgreSQL row level security (RLS) honestly**: a small multi-tenant example schema (tenants, users, projects, tasks; all data invented) and a test file that exercises it through real unprivileged roles. No extensions needed (no pgTAP).
+
+- `sql/schema.sql`: tenant isolation + per-owner isolation + tenant admin, `FORCE ROW LEVEL SECURITY`, a composite foreign key so a task cannot point at another tenant's project, and an `app_anon` role with no privileges. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
+- `sql/tests.sql`: 29 checks in one transaction that ends in `ROLLBACK`. Helpers switch to a real role with `SET LOCAL ROLE` (superusers bypass RLS, so testing as a superuser proves nothing): `as_count` (rows visible), `as_changes` (rows affected by a write), `as_error` (a statement must fail with a given SQLSTATE), `as_no_access`. It also lints that every public table has RLS enabled **and forced** and at least one policy, and that nothing is granted to `PUBLIC`.
+- `tests/run.sh`: runs the tests on the example (must pass) and on **seven deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK`, RLS not forced, anonymous read access, writes allowed on a read-only table, a table without RLS) that the tests must reject. If a mutant survives, the tests have a hole.
+
+## Install and run
+
+```sh
+git clone <this repo> && cd postgres-rls-test-kit
+bash tests/run.sh
+```
+
+Needs `psql`, `initdb` and `pg_ctl` on the PATH: with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
+
+Run only the tests against your own schema: load it into a database, adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`.
+
+## Using it with Supabase
+
+Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. The assertions themselves do not change.
+
+## Limits
+
+It tests the policies and grants you write; it cannot find a policy you forgot to think about. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

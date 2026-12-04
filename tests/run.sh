@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Runs the RLS tests against (1) the example schema, which must PASS, and (2) deliberately broken variants, which must FAIL.
+# Connection: uses the standard PG* environment variables if PGHOST is set (CI service container); otherwise it starts a
+# throwaway local cluster in a temporary folder and removes it at the end.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+CLUSTER=""
+cleanup() {
+  [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
+  rm -f "/tmp/rlskit-$$.out" "/tmp/rlskit-mut-$$.sql"
+  if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$CLUSTER"; fi
+}
+trap cleanup EXIT
+
+if [ -z "${PGHOST:-}" ]; then
+  CLUSTER=$(mktemp -d /tmp/rlskit.XXXXXX)
+  initdb -D "$CLUSTER/data" -A trust -U postgres >/dev/null
+  PORT=$((20000 + RANDOM % 20000))
+  pg_ctl -D "$CLUSTER/data" -o "-p $PORT -k $CLUSTER -c listen_addresses=''" -l "$CLUSTER/log" -w start >/dev/null
+  export PGHOST="$CLUSTER" PGPORT="$PORT" PGUSER=postgres
+fi
+
+PSQL="psql -X -q -v ON_ERROR_STOP=1"
+DB_MAIN="rls_kit_$$"
+
+fresh_db() { $PSQL -d postgres -c "drop database if exists \"$1\"" -c "create database \"$1\""; }
+
+echo "== example schema: tests must pass"
+fresh_db "$DB_MAIN"
+$PSQL -d "$DB_MAIN" -f sql/schema.sql
+$PSQL -d "$DB_MAIN" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ALL RLS)" | sed -E 's/^.*NOTICE:  //' | tee /tmp/rlskit-$$.out
+grep -q "ALL RLS TESTS PASSED" /tmp/rlskit-$$.out
+
+# Self-check: each mutation weakens the schema in a way the tests MUST detect.
+mutate() {
+  local name="$1" from="$2" to="$3" db="rls_kit_mut_$$"
+  fresh_db "$db"
+  python3 - "$from" "$to" <<'PY' > "/tmp/rlskit-mut-$$.sql"
+import sys
+s = open("sql/schema.sql").read()
+src, dst = sys.argv[1], sys.argv[2]
+if src not in s:
+    sys.exit("mutation text not found: " + src)
+print(s.replace(src, dst, 1))
+PY
+  $PSQL -d "$db" -f "/tmp/rlskit-mut-$$.sql"
+  if $PSQL -d "$db" -f sql/tests.sql >/dev/null 2>&1; then
+    echo "MUTANT SURVIVED: $name (the tests did not notice)"; $PSQL -d postgres -c "drop database \"$db\"" >/dev/null; return 1
+  fi
+  echo "mutant killed: $name"
+  $PSQL -d postgres -c "drop database \"$db\"" >/dev/null
+}
+echo "== broken schemas: tests must fail"
+mutate "policy lets every tenant row through"  "using (id = app.tid())"  "using (true)"
+mutate "member sees colleagues' tasks"          "create policy tasks_rw on tasks for all
+  using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))" "create policy tasks_rw on tasks for all
+  using (tenant_id = app.tid())"
+mutate "weak WITH CHECK on tasks (any owner)"   "create policy tasks_rw on tasks for all
+  using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))
+  with check (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()));" "create policy tasks_rw on tasks for all
+  using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))
+  with check (tenant_id = app.tid());"
+mutate "RLS not forced on projects"              "alter table projects force row level security;" ""
+mutate "anonymous role gets read access"         "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant usage on schema public, app to app_anon; grant execute on all functions in schema app to app_anon; grant select on tasks to app_anon; create policy tasks_anon on tasks for select to app_anon using (true);"
+mutate "writes allowed on tenants"               "grant select on tenants, users to app_user;" "grant select, insert on tenants, users to app_user; create policy tenants_ins on tenants for insert with check (true);"
+mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
+echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

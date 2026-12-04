@@ -1,0 +1,32 @@
+[English](README.md) | Español
+
+# postgres-rls-test-kit
+
+Un kit de SQL puro para **probar con honestidad la seguridad a nivel de fila (RLS) de PostgreSQL**: un pequeño esquema de ejemplo multi-inquilino (tenants, users, projects, tasks; todos los datos son inventados) y un archivo de pruebas que lo ejercita con roles reales sin privilegios. No necesita extensiones (sin pgTAP).
+
+- `sql/schema.sql`: aislamiento por inquilino y por propietario, administrador del inquilino, `FORCE ROW LEVEL SECURITY`, una clave foránea compuesta para que una tarea no pueda apuntar al proyecto de otro inquilino, y un rol `app_anon` sin privilegios. La identidad sale de la configuración `request.jwt.claims` (la convención de PostgREST y Supabase).
+- `sql/tests.sql`: 29 comprobaciones en una transacción que termina en `ROLLBACK`. Los ayudantes cambian a un rol real con `SET LOCAL ROLE` (los superusuarios se saltan RLS, así que probar como superusuario no demuestra nada): `as_count` (filas visibles), `as_changes` (filas afectadas por una escritura), `as_error` (una sentencia debe fallar con un SQLSTATE dado), `as_no_access`. También comprueba que toda tabla pública tenga RLS activado **y forzado** y al menos una política, y que no haya nada concedido a `PUBLIC`.
+- `tests/run.sh`: ejecuta las pruebas sobre el ejemplo (deben pasar) y sobre **siete variantes rotas a propósito** (una política abierta a todos, falta la comprobación del propietario, un `WITH CHECK` débil, RLS sin forzar, lectura anónima, escrituras permitidas en una tabla de solo lectura, una tabla sin RLS) que las pruebas deben rechazar. Si un mutante sobrevive, las pruebas tienen un hueco.
+
+## Instalación y ejecución
+
+```sh
+git clone <este repositorio> && cd postgres-rls-test-kit
+bash tests/run.sh
+```
+
+Necesita `psql`, `initdb` y `pg_ctl` en el PATH: sin `PGHOST` levanta un clúster local desechable en una carpeta temporal y lo elimina. Para usar un servidor existente, define las variables `PG*` estándar (ver `examples/pg-connection.example.conf`; CI usa un contenedor de servicio).
+
+Para ejecutar solo las pruebas contra tu propio esquema: cárgalo en una base de datos, adapta la sección de preparación de `sql/tests.sql` y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`.
+
+## Uso con Supabase
+
+Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquilino y rol de `auth.jwt()`), usa el rol `authenticated` en lugar de `app_user` y `SET LOCAL ROLE authenticated` en los ayudantes. Las aserciones no cambian.
+
+## Límites
+
+Prueba las políticas y permisos que escribes; no puede encontrar una política en la que no pensaste. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes.
+
+## Licencia
+
+MIT, ver [LICENSE](LICENSE).
