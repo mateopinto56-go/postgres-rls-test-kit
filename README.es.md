@@ -5,8 +5,8 @@
 Un kit de SQL puro para **probar con honestidad la seguridad a nivel de fila (RLS) de PostgreSQL**: un pequeño esquema de ejemplo multi-inquilino (tenants, users, projects, tasks; todos los datos son inventados) y un archivo de pruebas que lo ejercita con roles reales sin privilegios. No necesita extensiones (sin pgTAP).
 
 - `sql/schema.sql`: aislamiento por inquilino y por propietario, administrador del inquilino, `FORCE ROW LEVEL SECURITY`, una clave foránea compuesta para que una tarea no pueda apuntar al proyecto de otro inquilino, y un rol `app_anon` sin privilegios. La identidad sale de la configuración `request.jwt.claims` (la convención de PostgREST y Supabase).
-- `sql/tests.sql`: 29 comprobaciones en una transacción que termina en `ROLLBACK`. Los ayudantes cambian a un rol real con `SET LOCAL ROLE` (los superusuarios se saltan RLS, así que probar como superusuario no demuestra nada): `as_count` (filas visibles), `as_changes` (filas afectadas por una escritura), `as_error` (una sentencia debe fallar con un SQLSTATE dado), `as_no_access`. También comprueba que toda tabla pública tenga RLS activado **y forzado** y al menos una política, y que no haya nada concedido a `PUBLIC`.
-- `tests/run.sh`: ejecuta las pruebas sobre el ejemplo (deben pasar) y sobre **siete variantes rotas a propósito** (una política abierta a todos, falta la comprobación del propietario, un `WITH CHECK` débil, RLS sin forzar, lectura anónima, escrituras permitidas en una tabla de solo lectura, una tabla sin RLS) que las pruebas deben rechazar. Si un mutante sobrevive, las pruebas tienen un hueco.
+- `sql/tests.sql`: 37 comprobaciones en una transacción que termina en `ROLLBACK`. Los ayudantes cambian a un rol real con `SET LOCAL ROLE` (los superusuarios se saltan RLS, así que probar como superusuario no demuestra nada): `as_count` (filas visibles), `as_changes` (filas afectadas por una escritura), `as_error` (una sentencia debe fallar con un SQLSTATE dado), `as_no_access`. También comprueba que toda tabla pública tenga RLS activado **y forzado** y al menos una política, y que no haya nada concedido a `PUBLIC`.
+- `tests/run.sh`: ejecuta las pruebas sobre el ejemplo (deben pasar) y sobre **diez variantes rotas a propósito** (una política abierta a todos, falta la comprobación del propietario, un `WITH CHECK` débil en tasks y en projects, RLS sin forzar, lectura anónima en tasks y en projects, escrituras permitidas en una tabla de solo lectura, una tabla sin RLS, una tabla particionada sin RLS) que las pruebas deben rechazar. Si un mutante sobrevive, las pruebas tienen un hueco.
 
 ## Instalación y ejecución
 
@@ -25,7 +25,7 @@ Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquil
 
 ## Límites
 
-Prueba las políticas y permisos que escribes; no puede encontrar una política en la que no pensaste. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes.
+Prueba las políticas y permisos que escribes; no puede encontrar una política en la que no pensaste. La comprobación de RLS cubre las tablas normales y las particionadas de `public`; las vistas y las tablas foráneas no se comprueban. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes.
 
 ## Licencia
 
