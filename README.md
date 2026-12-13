@@ -5,8 +5,8 @@ English | [Español](README.es.md)
 A pure-SQL kit to **test PostgreSQL row level security (RLS) honestly**: a small multi-tenant example schema (tenants, users, projects, tasks; all data invented) and a test file that exercises it through real unprivileged roles. No extensions needed (no pgTAP).
 
 - `sql/schema.sql`: tenant isolation + per-owner isolation + tenant admin, `FORCE ROW LEVEL SECURITY`, a composite foreign key so a task cannot point at another tenant's project, and an `app_anon` role with no privileges. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
-- `sql/tests.sql`: 29 checks in one transaction that ends in `ROLLBACK`. Helpers switch to a real role with `SET LOCAL ROLE` (superusers bypass RLS, so testing as a superuser proves nothing): `as_count` (rows visible), `as_changes` (rows affected by a write), `as_error` (a statement must fail with a given SQLSTATE), `as_no_access`. It also lints that every public table has RLS enabled **and forced** and at least one policy, and that nothing is granted to `PUBLIC`.
-- `tests/run.sh`: runs the tests on the example (must pass) and on **seven deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK`, RLS not forced, anonymous read access, writes allowed on a read-only table, a table without RLS) that the tests must reject. If a mutant survives, the tests have a hole.
+- `sql/tests.sql`: 37 checks in one transaction that ends in `ROLLBACK`. Helpers switch to a real role with `SET LOCAL ROLE` (superusers bypass RLS, so testing as a superuser proves nothing): `as_count` (rows visible), `as_changes` (rows affected by a write), `as_error` (a statement must fail with a given SQLSTATE), `as_no_access`. It also lints that every public table has RLS enabled **and forced** and at least one policy, and that nothing is granted to `PUBLIC`.
+- `tests/run.sh`: runs the tests on the example (must pass) and on **ten deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK` on tasks and on projects, RLS not forced, anonymous read access on tasks and on projects, writes allowed on a read-only table, a table without RLS, a partitioned table without RLS) that the tests must reject. If a mutant survives, the tests have a hole.
 
 ## Install and run
 
@@ -25,7 +25,7 @@ Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role 
 
 ## Limits
 
-It tests the policies and grants you write; it cannot find a policy you forgot to think about. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers.
+It tests the policies and grants you write; it cannot find a policy you forgot to think about. The RLS lint covers ordinary and partitioned tables in `public`; views and foreign tables are not linted. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers.
 
 ## License
 

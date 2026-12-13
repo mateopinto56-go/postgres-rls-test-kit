@@ -18,3 +18,4 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash tests/run.sh
+      - run: bash tests/tmpdir.sh

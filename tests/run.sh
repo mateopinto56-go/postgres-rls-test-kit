@@ -5,20 +5,25 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# One private folder under $TMPDIR holds every file of the run (output, mutated schema and the local cluster).
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/rlskit.XXXXXX")
+SOCK="$WORK"
 CLUSTER=""
 cleanup() {
   [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
-  rm -f "/tmp/rlskit-$$.out" "/tmp/rlskit-mut-$$.sql"
-  if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$CLUSTER"; fi
+  if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; fi
+  rm -rf "$WORK" "$SOCK"
 }
 trap cleanup EXIT
 
 if [ -z "${PGHOST:-}" ]; then
-  CLUSTER=$(mktemp -d /tmp/rlskit.XXXXXX)
+  CLUSTER="$WORK"
+  # PostgreSQL refuses a Unix socket path longer than about 100 bytes, so a long TMPDIR gets its socket folder in /tmp.
+  if [ ${#WORK} -gt 80 ]; then SOCK=$(mktemp -d /tmp/rlskit-sock.XXXXXX); fi
   initdb -D "$CLUSTER/data" -A trust -U postgres >/dev/null
   PORT=$((20000 + RANDOM % 20000))
-  pg_ctl -D "$CLUSTER/data" -o "-p $PORT -k $CLUSTER -c listen_addresses=''" -l "$CLUSTER/log" -w start >/dev/null
-  export PGHOST="$CLUSTER" PGPORT="$PORT" PGUSER=postgres
+  pg_ctl -D "$CLUSTER/data" -o "-p $PORT -k $SOCK -c listen_addresses=''" -l "$CLUSTER/log" -w start >/dev/null
+  export PGHOST="$SOCK" PGPORT="$PORT" PGUSER=postgres
 fi
 
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
@@ -29,14 +34,14 @@ fresh_db() { $PSQL -d postgres -c "drop database if exists \"$1\"" -c "create da
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
 $PSQL -d "$DB_MAIN" -f sql/schema.sql
-$PSQL -d "$DB_MAIN" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ALL RLS)" | sed -E 's/^.*NOTICE:  //' | tee /tmp/rlskit-$$.out
-grep -q "ALL RLS TESTS PASSED" /tmp/rlskit-$$.out
+$PSQL -d "$DB_MAIN" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ALL RLS)" | sed -E 's/^.*NOTICE:  //' | tee "$WORK/out"
+grep -q "ALL RLS TESTS PASSED" "$WORK/out"
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
 mutate() {
   local name="$1" from="$2" to="$3" db="rls_kit_mut_$$"
   fresh_db "$db"
-  python3 - "$from" "$to" <<'PY' > "/tmp/rlskit-mut-$$.sql"
+  python3 - "$from" "$to" <<'PY' > "$WORK/mut.sql"
 import sys
 s = open("sql/schema.sql").read()
 src, dst = sys.argv[1], sys.argv[2]
@@ -44,7 +49,7 @@ if src not in s:
     sys.exit("mutation text not found: " + src)
 print(s.replace(src, dst, 1))
 PY
-  $PSQL -d "$db" -f "/tmp/rlskit-mut-$$.sql"
+  $PSQL -d "$db" -f "$WORK/mut.sql"
   if $PSQL -d "$db" -f sql/tests.sql >/dev/null 2>&1; then
     echo "MUTANT SURVIVED: $name (the tests did not notice)"; $PSQL -d postgres -c "drop database \"$db\"" >/dev/null; return 1
   fi
@@ -61,8 +66,15 @@ mutate "weak WITH CHECK on tasks (any owner)"   "create policy tasks_rw on tasks
   with check (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()));" "create policy tasks_rw on tasks for all
   using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))
   with check (tenant_id = app.tid());"
+mutate "weak WITH CHECK on projects"           "create policy projects_rw on projects for all
+  using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))
+  with check (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()));" "create policy projects_rw on projects for all
+  using (tenant_id = app.tid() and (owner_id = app.uid() or app.is_admin()))
+  with check (tenant_id = app.tid());"
 mutate "RLS not forced on projects"              "alter table projects force row level security;" ""
 mutate "anonymous role gets read access"         "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant usage on schema public, app to app_anon; grant execute on all functions in schema app to app_anon; grant select on tasks to app_anon; create policy tasks_anon on tasks for select to app_anon using (true);"
+mutate "anonymous role reads projects"          "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant usage on schema public, app to app_anon; grant execute on all functions in schema app to app_anon; grant select on projects to app_anon; create policy projects_anon on projects for select to app_anon using (true);"
 mutate "writes allowed on tenants"               "grant select on tenants, users to app_user;" "grant select, insert on tenants, users to app_user; create policy tenants_ins on tenants for insert with check (true);"
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
+mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

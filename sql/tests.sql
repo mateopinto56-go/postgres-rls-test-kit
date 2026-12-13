@@ -43,6 +43,7 @@ begin
     execute q;
   exception when others then got := sqlstate;
   end;
+  reset role;
   if got is distinct from expected then raise exception 'FAIL %: expected SQLSTATE %, got %', label, expected, got; end if;
   raise notice 'ok   %', label;
 end $$;
@@ -57,6 +58,7 @@ begin
     execute format('select count(*) from (%s) s', q) into n;
   exception when insufficient_privilege then n := 0;
   end;
+  reset role;
   if n <> 0 then raise exception 'FAIL %: % row(s) visible', label, n; end if;
   raise notice 'ok   %', label;
 end $$;
@@ -102,7 +104,11 @@ select t.as_count(:ADMINA, :A, 'admin', 'app_user', $$select 1 from tasks where 
 select t.as_count(null, null, null, 'app_user', 'select 1 from tasks', 0, 'no identity claims: no rows');
 select t.as_count(:ALICE, :B, 'member', 'app_user', 'select 1 from tasks', 0, 'a user id that does not belong to the claimed tenant sees nothing');
 select t.as_no_access(null, null, null, 'app_anon', 'select * from tasks', 'anonymous role cannot read tasks (denied or no rows)');
+select t.as_no_access(null, null, null, 'app_user', 'select * from tasks', 'no identity claims: nothing visible through as_no_access (no rows path)');
 select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tasks', 'the anonymous role cannot read even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tenants', 'the anonymous role cannot read tenants, even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from users', 'the anonymous role cannot read users, even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from projects', 'the anonymous role cannot read projects, even with valid claims');
 
 -- 4. Writes: WITH CHECK and USING
 select t.as_changes(:ALICE, :A, 'member', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, 1, 'member can insert their own task');
@@ -117,6 +123,10 @@ select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set tenant_id
 select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot delete a colleague task (0 rows)');
 select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where title = 'Alice 2'$$, 1, 'member can delete their own task');
 select t.as_changes(:ADMINA, :A, 'admin', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 1, 'tenant admin can delete any task of the tenant');
+select t.as_changes(:ALICE, :A, 'member', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, 1, 'member can insert their own project');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'for adam')$$, '42501', 'member cannot create a project owned by someone else');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into projects values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'cross')$$, '42501', 'member cannot insert a project into another tenant');
+select t.as_error(:ALICE, :A, 'member', 'app_user', $$update projects set owner_id = 'a2000000-0000-0000-0000-000000000002' where name = 'Alice project'$$, '42501', 'member cannot hand a project to someone else (WITH CHECK on update)');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tenants values (gen_random_uuid(), 'rogue')$$, '42501', 'tables without a write grant stay read-only (tenants)');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$update users set email = 'x@example.test'$$, '42501', 'users cannot be modified through the API role');
 
@@ -125,7 +135,7 @@ do $$
 declare r record; bad text := '';
 begin
   for r in select c.relname, c.relrowsecurity, c.relforcerowsecurity, (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as n
-           from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind = 'r' loop
+           from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind in ('r', 'p') loop
     if not r.relrowsecurity then bad := bad || ' ' || r.relname || '(RLS off)'; end if;
     if not r.relforcerowsecurity then bad := bad || ' ' || r.relname || '(not forced)'; end if;
     if r.n = 0 then bad := bad || ' ' || r.relname || '(no policy)'; end if;
