@@ -68,6 +68,7 @@ mutate "weak WITH CHECK on projects"           "create policy projects_rw on pro
   with check (tenant_id = app.tid());"
 mutate "RLS not forced on projects"              "alter table projects force row level security;" ""
 mutate "anonymous role gets read access"         "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant usage on schema public, app to app_anon; grant execute on all functions in schema app to app_anon; grant select on tasks to app_anon; create policy tasks_anon on tasks for select to app_anon using (true);"
+mutate "anonymous role reads projects"          "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant usage on schema public, app to app_anon; grant execute on all functions in schema app to app_anon; grant select on projects to app_anon; create policy projects_anon on projects for select to app_anon using (true);"
 mutate "writes allowed on tenants"               "grant select on tenants, users to app_user;" "grant select, insert on tenants, users to app_user; create policy tenants_ins on tenants for insert with check (true);"
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
