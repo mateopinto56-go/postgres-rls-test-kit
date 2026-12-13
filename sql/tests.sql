@@ -135,7 +135,7 @@ do $$
 declare r record; bad text := '';
 begin
   for r in select c.relname, c.relrowsecurity, c.relforcerowsecurity, (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as n
-           from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind = 'r' loop
+           from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'public' and c.relkind in ('r', 'p') loop
     if not r.relrowsecurity then bad := bad || ' ' || r.relname || '(RLS off)'; end if;
     if not r.relforcerowsecurity then bad := bad || ' ' || r.relname || '(not forced)'; end if;
     if r.n = 0 then bad := bad || ' ' || r.relname || '(no policy)'; end if;
