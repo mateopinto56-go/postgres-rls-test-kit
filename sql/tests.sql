@@ -43,6 +43,7 @@ begin
     execute q;
   exception when others then got := sqlstate;
   end;
+  reset role;
   if got is distinct from expected then raise exception 'FAIL %: expected SQLSTATE %, got %', label, expected, got; end if;
   raise notice 'ok   %', label;
 end $$;
@@ -57,6 +58,7 @@ begin
     execute format('select count(*) from (%s) s', q) into n;
   exception when insufficient_privilege then n := 0;
   end;
+  reset role;
   if n <> 0 then raise exception 'FAIL %: % row(s) visible', label, n; end if;
   raise notice 'ok   %', label;
 end $$;
@@ -102,6 +104,7 @@ select t.as_count(:ADMINA, :A, 'admin', 'app_user', $$select 1 from tasks where 
 select t.as_count(null, null, null, 'app_user', 'select 1 from tasks', 0, 'no identity claims: no rows');
 select t.as_count(:ALICE, :B, 'member', 'app_user', 'select 1 from tasks', 0, 'a user id that does not belong to the claimed tenant sees nothing');
 select t.as_no_access(null, null, null, 'app_anon', 'select * from tasks', 'anonymous role cannot read tasks (denied or no rows)');
+select t.as_no_access(null, null, null, 'app_user', 'select * from tasks', 'no identity claims: nothing visible through as_no_access (no rows path)');
 select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tasks', 'the anonymous role cannot read even with valid claims');
 
 -- 4. Writes: WITH CHECK and USING
