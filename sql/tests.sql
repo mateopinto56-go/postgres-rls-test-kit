@@ -106,6 +106,9 @@ select t.as_count(:ALICE, :B, 'member', 'app_user', 'select 1 from tasks', 0, 'a
 select t.as_no_access(null, null, null, 'app_anon', 'select * from tasks', 'anonymous role cannot read tasks (denied or no rows)');
 select t.as_no_access(null, null, null, 'app_user', 'select * from tasks', 'no identity claims: nothing visible through as_no_access (no rows path)');
 select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tasks', 'the anonymous role cannot read even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tenants', 'the anonymous role cannot read tenants, even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from users', 'the anonymous role cannot read users, even with valid claims');
+select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from projects', 'the anonymous role cannot read projects, even with valid claims');
 
 -- 4. Writes: WITH CHECK and USING
 select t.as_changes(:ALICE, :A, 'member', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, 1, 'member can insert their own task');
