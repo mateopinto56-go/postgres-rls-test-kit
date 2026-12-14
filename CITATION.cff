@@ -2,8 +2,6 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 type: software
 title: "postgres-rls-test-kit"
-abstract: >-
-  A pure-SQL kit to test PostgreSQL row level security (RLS) honestly.
 authors:
   - family-names: "Pinto"
     given-names: "Mateo"
