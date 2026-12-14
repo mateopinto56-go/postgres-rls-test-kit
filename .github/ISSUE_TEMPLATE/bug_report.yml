@@ -19,8 +19,8 @@ body:
   - type: input
     id: runtime
     attributes:
-      label: PostgreSQL version
-      placeholder: "e.g. 16.x (output of `psql --version`)"
+      label: PostgreSQL server version
+      placeholder: "e.g. 16.x (output of `SHOW server_version;`)"
     validations:
       required: true
   - type: dropdown
