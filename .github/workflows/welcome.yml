@@ -16,11 +16,11 @@ jobs:
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d  # v3.1.0
         with:
           issue_message: |
-            Thanks for opening your first issue in postgres-rls-test-kit.
+            Thanks for opening an issue in postgres-rls-test-kit.
             Contributing guide:
             https://github.com/mateopinto56-go/postgres-rls-test-kit/blob/main/CONTRIBUTING.md
           pr_message: |
-            Thanks for your first pull request to postgres-rls-test-kit.
+            Thanks for your pull request to postgres-rls-test-kit.
             Contributing guide:
             https://github.com/mateopinto56-go/postgres-rls-test-kit/blob/main/CONTRIBUTING.md
   greet-pr:
@@ -33,10 +33,10 @@ jobs:
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d  # v3.1.0
         with:
           issue_message: |
-            Thanks for opening your first issue in postgres-rls-test-kit.
+            Thanks for opening an issue in postgres-rls-test-kit.
             Contributing guide:
             https://github.com/mateopinto56-go/postgres-rls-test-kit/blob/main/CONTRIBUTING.md
           pr_message: |
-            Thanks for your first pull request to postgres-rls-test-kit.
+            Thanks for your pull request to postgres-rls-test-kit.
             Contributing guide:
             https://github.com/mateopinto56-go/postgres-rls-test-kit/blob/main/CONTRIBUTING.md
