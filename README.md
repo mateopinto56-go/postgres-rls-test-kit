@@ -11,7 +11,7 @@ A pure-SQL kit to **test PostgreSQL row level security (RLS) honestly**: a small
 ## Install and run
 
 ```sh
-git clone <this repo> && cd postgres-rls-test-kit
+git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit
 bash tests/run.sh
 ```
 

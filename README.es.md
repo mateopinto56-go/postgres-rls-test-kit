@@ -11,7 +11,7 @@ Un kit de SQL puro para **probar con honestidad la seguridad a nivel de fila (RL
 ## Instalación y ejecución
 
 ```sh
-git clone <este repositorio> && cd postgres-rls-test-kit
+git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit
 bash tests/run.sh
 ```
 
