@@ -15,7 +15,9 @@ git clone <this repo> && cd postgres-rls-test-kit
 bash tests/run.sh
 ```
 
-Needs `psql`, `initdb` and `pg_ctl` on the PATH: with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
+CI runs the tests against PostgreSQL 16 (`.github/workflows/ci.yml`); other versions are not tested in CI.
+
+Needs `psql`, `initdb` and `pg_ctl` on the PATH, plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
 
 Run only the tests against your own schema: load it into a database, adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`.
 
