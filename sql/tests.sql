@@ -148,10 +148,13 @@ end $$;
 
 -- 6. Lint: no privileges granted to PUBLIC on application tables
 do $$
-declare n int;
+declare bad text;
 begin
-  select count(*) into n from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC';
-  if n > 0 then raise exception 'FAIL lint: % grant(s) to PUBLIC on public tables', n; end if;
+  select string_agg(table_name, ' ' order by table_name) into bad from (
+    select table_name from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC'
+    union  -- column grants such as GRANT SELECT (email) do not appear in the table view
+    select table_name from information_schema.column_privileges where table_schema = 'public' and grantee = 'PUBLIC') g;
+  if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
   raise notice 'ok   no grants to PUBLIC on public tables';
 end $$;
 

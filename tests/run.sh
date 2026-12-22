@@ -98,4 +98,5 @@ mutate "anonymous role reads projects"          "grant select on tenants, users 
 mutate "writes allowed on tenants"               "grant select on tenants, users to app_user;" "grant select, insert on tenants, users to app_user; create policy tenants_ins on tenants for insert with check (true);"
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
+mutate "column readable by PUBLIC"               "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant select (email) on users to public;"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
