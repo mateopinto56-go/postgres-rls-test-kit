@@ -37,9 +37,10 @@ end $$;
 create function t.as_error(uid uuid, tid uuid, arole text, dbrole text, q text, expected text, label text) returns void language plpgsql as $$
 declare got text := 'none';
 begin
+  -- outside the handler: not being allowed to SET ROLE must abort, not count as the expected denial
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  execute format('set local role %I', dbrole);
   begin
-    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
-    execute format('set local role %I', dbrole);
     execute q;
   exception when others then got := sqlstate;
   end;
@@ -52,9 +53,10 @@ end $$;
 create function t.as_no_access(uid uuid, tid uuid, arole text, dbrole text, q text, label text) returns void language plpgsql as $$
 declare n bigint := 0;
 begin
+  -- outside the handler: not being allowed to SET ROLE must abort, not count as "no access"
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  execute format('set local role %I', dbrole);
   begin
-    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
-    execute format('set local role %I', dbrole);
     execute format('select count(*) from (%s) s', q) into n;
   exception when insufficient_privilege then n := 0;
   end;

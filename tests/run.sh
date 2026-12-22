@@ -11,6 +11,9 @@ SOCK="$WORK"
 CLUSTER=""
 cleanup() {
   [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
+  if [ -n "${OUTSIDER:-}" ]; then
+    psql -X -q -d postgres -c "drop database if exists \"$OUTSIDER\"" -c "drop role if exists \"$OUTSIDER\"" >/dev/null 2>&1 || true
+  fi
   if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; fi
   rm -rf "$WORK" "$SOCK"
 }
@@ -38,6 +41,21 @@ $PSQL -d "$DB_MAIN" -f sql/schema.sql
 run_tests() { $PSQL -d "$1" "${@:2}" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ERROR:|ALL RLS)" | sed -E 's/^.*(NOTICE|ERROR):  //'; }
 run_tests "$DB_MAIN" | tee "$WORK/out"
 grep -q "ALL RLS TESTS PASSED" "$WORK/out"
+
+# Self-check: a connection that cannot SET ROLE app_anon must abort, not report "the anonymous role cannot read".
+if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = current_user')" = t ]; then
+  OUTSIDER="rls_kit_outsider_$$"
+  fresh_db "$OUTSIDER"
+  $PSQL -d "$OUTSIDER" -f sql/schema.sql
+  $PSQL -d "$OUTSIDER" -c "create role $OUTSIDER bypassrls" -c "grant app_user to $OUTSIDER" \
+    -c "grant create on database $OUTSIDER to $OUTSIDER" -c "grant usage on schema app to $OUTSIDER" \
+    -c "grant all on all tables in schema public to $OUTSIDER"
+  if run_tests "$OUTSIDER" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: tests passed although the connection cannot use role app_anon"; exit 1
+  fi
+  grep 'permission denied to set role' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
+  echo "unusable test role aborts the run"
+fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
 mutate() {
