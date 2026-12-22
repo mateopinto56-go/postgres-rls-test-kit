@@ -17,7 +17,7 @@ bash tests/run.sh
 
 CI runs the tests against PostgreSQL 16 (`.github/workflows/ci.yml`); other versions are not tested in CI.
 
-Needs `psql`, `initdb` and `pg_ctl` on the PATH, plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
+Needs `psql`, `initdb` and `pg_ctl` on the PATH, plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container). On that server the script drops the databases it creates, but the roles `app_user` and `app_anon` stay: `sql/schema.sql` creates them if they do not exist, and roles belong to the whole server. Before you drop them, make sure nothing of yours uses them.
 
 Run only the tests against your own schema: load it into a database, adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`.
 
