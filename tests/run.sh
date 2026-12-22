@@ -22,6 +22,8 @@ cleanup() {
 trap cleanup EXIT
 
 if [ -z "${PGHOST:-}" ]; then
+  # libpq prefers these two to PGHOST: inherited, they would send the whole run to another server.
+  unset PGSERVICE PGHOSTADDR
   CLUSTER="$WORK"
   # PostgreSQL refuses a Unix socket path longer than about 100 bytes, so a long TMPDIR gets its socket folder in /tmp.
   if [ ${#WORK} -gt 80 ]; then SOCK=$(mktemp -d /tmp/rlskit-sock.XXXXXX); fi
