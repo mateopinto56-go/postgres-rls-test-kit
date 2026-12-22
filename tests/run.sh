@@ -34,7 +34,9 @@ fresh_db() { $PSQL -d postgres -c "drop database if exists \"$1\"" -c "create da
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
 $PSQL -d "$DB_MAIN" -f sql/schema.sql
-$PSQL -d "$DB_MAIN" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ALL RLS)" | sed -E 's/^.*NOTICE:  //' | tee "$WORK/out"
+# Keep the ERROR line too: it is the one that names the failed check.
+run_tests() { $PSQL -d "$1" "${@:2}" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ERROR:|ALL RLS)" | sed -E 's/^.*(NOTICE|ERROR):  //'; }
+run_tests "$DB_MAIN" | tee "$WORK/out"
 grep -q "ALL RLS TESTS PASSED" "$WORK/out"
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
@@ -50,9 +52,10 @@ if src not in s:
 print(s.replace(src, dst, 1))
 PY
   $PSQL -d "$db" -f "$WORK/mut.sql"
-  if $PSQL -d "$db" -f sql/tests.sql >/dev/null 2>&1; then
+  if run_tests "$db" >"$WORK/mut.out"; then
     echo "MUTANT SURVIVED: $name (the tests did not notice)"; $PSQL -d postgres -c "drop database \"$db\"" >/dev/null; return 1
   fi
+  grep "^FAIL" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $name"; return 1; }
   echo "mutant killed: $name"
   $PSQL -d postgres -c "drop database \"$db\"" >/dev/null
 }
