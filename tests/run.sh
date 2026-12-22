@@ -113,6 +113,13 @@ mutate "writes allowed on tenants"               "grant select on tenants, users
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
 mutate "column readable by PUBLIC"               "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant select (email) on users to public;"
+mutate "materialized view readable by PUBLIC"    "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create materialized view all_tasks as select * from tasks; grant select on all_tasks to public;"
+mutate "materialized view column readable by PUBLIC" "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create materialized view all_tasks as select * from tasks; grant select (title) on all_tasks to public;"
+# No false alarm: a materialized view kept private and a function with the default EXECUTE for PUBLIC are both normal.
+run_tests "$DB_MAIN" -c "begin" -c "create materialized view all_tasks as select * from tasks" \
+  -c "create function add_one(int) returns int language sql as 'select \$1 + 1'" >"$WORK/out" || { cat "$WORK/out"; exit 1; }
+echo "private materialized view and ordinary function accepted"
+
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
 # The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
 VARIANTS=0

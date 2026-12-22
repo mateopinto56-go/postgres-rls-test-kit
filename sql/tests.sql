@@ -207,16 +207,21 @@ begin
   raise notice 'ok   every public table has RLS enabled, forced and at least one policy';
 end $$;
 
--- 7. Lint: no privileges granted to PUBLIC on application tables
+-- 7. Lint: no privileges granted to PUBLIC on application tables, views and materialized views. Functions are left out: PostgreSQL
+-- gives PUBLIC the right to execute every new function, so this check would complain about any normal schema.
 do $$
 declare bad text;
 begin
   select string_agg(table_name, ' ' order by table_name) into bad from (
     select table_name from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC'
     union  -- column grants such as GRANT SELECT (email) do not appear in the table view
-    select table_name from information_schema.column_privileges where table_schema = 'public' and grantee = 'PUBLIC') g;
+    select table_name from information_schema.column_privileges where table_schema = 'public' and grantee = 'PUBLIC'
+    union  -- information_schema leaves materialized views out, and RLS does not apply to them (grantee 0 is PUBLIC)
+    select c.relname from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'm' and (
+      exists (select from aclexplode(c.relacl) a where a.grantee = 0) or
+      exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and a.grantee = 0))) g;
   if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
-  raise notice 'ok   no grants to PUBLIC on public tables';
+  raise notice 'ok   no grants to PUBLIC on public tables, views and materialized views';
 end $$;
 
 rollback;
