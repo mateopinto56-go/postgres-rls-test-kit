@@ -1,6 +1,6 @@
 -- RLS tests in plain SQL (no extensions). Run with:  psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql
 -- Everything runs in ONE transaction that ends in ROLLBACK. Each check prints "ok ..." and the first failure aborts the
--- file with a non-zero exit code. Data is arranged as superuser (RLS does not apply to superusers) and every assertion
+-- file with a non-zero exit code. Data is arranged as superuser (RLS does not apply to superusers) and every access check
 -- switches to a real, unprivileged role with SET LOCAL ROLE, which is the only way to test RLS honestly.
 \set ON_ERROR_STOP on
 set client_min_messages = notice;
