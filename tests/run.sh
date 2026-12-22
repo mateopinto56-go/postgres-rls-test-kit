@@ -9,12 +9,13 @@ cd "$(dirname "$0")/.."
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/rlskit.XXXXXX")
 SOCK="$WORK"
 CLUSTER=""
+# Only what this run created, recorded after each successful create. Set here so inherited variables never count.
+CREATED_DBS=""
+CREATED_ROLE=""
 cleanup() {
-  [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
-  [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"rls_kit_mut_$$\"" >/dev/null 2>&1 || true
-  if [ -n "${OUTSIDER:-}" ]; then
-    psql -X -q -d postgres -c "drop database if exists \"$OUTSIDER\"" -c "drop role if exists \"$OUTSIDER\"" >/dev/null 2>&1 || true
-  fi
+  local db
+  for db in $CREATED_DBS; do psql -X -q -d postgres -c "drop database if exists \"$db\"" >/dev/null 2>&1 || true; done
+  if [ -n "$CREATED_ROLE" ]; then psql -X -q -d postgres -c "drop role if exists \"$CREATED_ROLE\"" >/dev/null 2>&1 || true; fi
   if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; fi
   rm -rf "$WORK" "$SOCK"
 }
@@ -33,7 +34,9 @@ fi
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
 DB_MAIN="rls_kit_$$"
 
-fresh_db() { $PSQL -d postgres -c "drop database if exists \"$1\"" -c "create database \"$1\""; }
+# Fails if the database already exists: it belongs to someone else.
+fresh_db() { $PSQL -d postgres -c "create database \"$1\""; CREATED_DBS="$CREATED_DBS$1 "; }
+drop_db() { $PSQL -d postgres -c "drop database \"$1\"" >/dev/null; CREATED_DBS="${CREATED_DBS/"$1 "/}"; }
 
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
@@ -48,7 +51,9 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
   OUTSIDER="rls_kit_outsider_$$"
   fresh_db "$OUTSIDER"
   $PSQL -d "$OUTSIDER" -f sql/schema.sql
-  $PSQL -d "$OUTSIDER" -c "create role $OUTSIDER bypassrls" -c "grant app_user to $OUTSIDER" \
+  $PSQL -d "$OUTSIDER" -c "create role $OUTSIDER bypassrls"
+  CREATED_ROLE="$OUTSIDER"
+  $PSQL -d "$OUTSIDER" -c "grant app_user to $OUTSIDER" \
     -c "grant create on database $OUTSIDER to $OUTSIDER" -c "grant usage on schema app to $OUTSIDER" \
     -c "grant all on all tables in schema public to $OUTSIDER"
   if run_tests "$OUTSIDER" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
@@ -72,11 +77,11 @@ print(s.replace(src, dst, 1))
 PY
   $PSQL -d "$db" -f "$WORK/mut.sql"
   if run_tests "$db" >"$WORK/mut.out"; then
-    echo "MUTANT SURVIVED: $name (the tests did not notice)"; $PSQL -d postgres -c "drop database \"$db\"" >/dev/null; return 1
+    echo "MUTANT SURVIVED: $name (the tests did not notice)"; return 1
   fi
   grep "^FAIL" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $name"; return 1; }
   echo "mutant killed: $name"
-  $PSQL -d postgres -c "drop database \"$db\"" >/dev/null
+  drop_db "$db"
 }
 echo "== broken schemas: tests must fail"
 mutate "policy lets every tenant row through"  "using (id = app.tid())"  "using (true)"
