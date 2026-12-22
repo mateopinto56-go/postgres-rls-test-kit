@@ -133,14 +133,16 @@ safe "the same, with a WITH CHECK that leaves the rest to the column grant" "rev
 safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
 safe "column grants that no policy opens" "alter policy users_read on users to app_user; alter policy tasks_rw on tasks to app_user;
   grant select (email) on users to app_anon; grant update (title) on tasks to app_anon; grant update (name) on tenants to app_user"
+safe "length and format checks on the text columns" "alter table tenants add check (length(name) >= 3); alter table projects add check (length(name) >= 3);
+  alter table tasks add check (length(title) >= 3); alter table users add check (email like '%_@_%._%')"
 safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
 
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
 # The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
 VARIANTS=0
-killed() {  # name, SQL that adds the policy
+killed() {  # name, SQL that adds the policy, how the failure starts when it is PostgreSQL that reports it
   if run_tests "$DB_MAIN" -c "begin" -c "$2" >"$WORK/mut.out"; then echo "MUTANT SURVIVED: $1 (the tests did not notice)"; return 1; fi
-  grep "^FAIL" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $1"; cat "$WORK/mut.out"; return 1; }
+  grep "^${3:-FAIL}" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $1"; cat "$WORK/mut.out"; return 1; }
   VARIANTS=$((VARIANTS + 1))
 }
 echo "== one operation opened on one table: tests must fail"
@@ -201,4 +203,36 @@ done
 killed "tasks owned by app_user" "alter table tasks owner to app_user"
 [ "$VARIANTS" -eq 54 ] || { echo "FAIL: $VARIANTS variants ran, expected 54"; exit 1; }
 echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
+echo "== rows swapped, or legitimate access lost: tests must fail"
+VARIANTS=0
+ADAM="'a2000000-0000-0000-0000-000000000002'"
+swap() {  # operation, table, rows it loses, rows of somebody else it gains
+  local checks_all="" checks_none=""
+  if [ "$1" = update ]; then checks_all="with check (true)" checks_none="with check (false)"; fi
+  killed "$1 on $2 swaps ($3) for ($4)" "create policy lost on $2 as restrictive for $1 to app_user using (($3) is not true) $checks_all; create policy gained on $2 for $1 to app_user using ($4) $checks_none"
+}
+swap select tenants "id = app.tid()" "id <> app.tid()"
+swap select users "email = 'adam@example.test'" "tenant_id <> app.tid()"
+for op in select update delete; do
+  for table in projects tasks; do
+    own="owner_id = app.uid()"; [ "$table" = projects ] || own="title = 'Alice 1'"
+    swap "$op" "$table" "$own and not app.is_admin()" "tenant_id = app.tid() and owner_id = $ADAM and not app.is_admin()"
+    swap "$op" "$table" "owner_id = $ADAM and app.is_admin()" "tenant_id <> app.tid() and app.is_admin()"
+  done
+done
+# fewer rows than before, and one of them from another tenant
+swap select projects "app.is_admin() and tenant_id = app.tid() and owner_id <> app.uid()" "app.is_admin()"
+for op in select update delete; do
+  for table in projects tasks; do
+    killed "tenant admins lose $op on $table" "create policy lost on $table as restrictive for $op to app_user using (not app.is_admin() or owner_id = app.uid())"
+    killed "$op on $table not granted" "revoke $op on $table from app_user" "permission denied for table $table"
+  done
+done
+for table in projects tasks; do
+  killed "tenant admins lose insert on $table" "create policy lost on $table as restrictive for insert to app_user with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
+done
+for table in tenants users; do killed "tenant admins lose select on $table" "create policy lost on $table as restrictive for select to app_user using (not app.is_admin())"; done
+killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
+[ "$VARIANTS" -eq 32 ] || { echo "FAIL: $VARIANTS variants ran, expected 32"; exit 1; }
+echo "variants rejected: rows swapped or access lost, $VARIANTS"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
