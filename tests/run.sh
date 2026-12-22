@@ -135,6 +135,8 @@ safe "column grants that no policy opens" "alter policy users_read on users to a
   grant select (email) on users to app_anon; grant update (title) on tasks to app_anon; grant update (name) on tenants to app_user"
 safe "length and format checks on the text columns" "alter table tenants add check (length(name) >= 3); alter table projects add check (length(name) >= 3);
   alter table tasks add check (length(title) >= 3); alter table users add check (email like '%_@_%._%')"
+safe "unique project names" "alter table projects add unique (tenant_id, name)"
+safe "unique task titles" "alter table tasks add unique (project_id, title)"
 safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
 
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
