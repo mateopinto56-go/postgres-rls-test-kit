@@ -63,6 +63,12 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
   fi
   grep 'permission denied to set role' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
   echo "unusable test role aborts the run"
+  # The tests need no superuser: a role that skips RLS and may use both API roles is enough.
+  $PSQL -d "$OUTSIDER" -c "grant app_anon to $OUTSIDER"
+  if ! run_tests "$OUTSIDER" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: the tests ask for more than BYPASSRLS and the two API roles"; tail -3 "$WORK/outsider.out"; exit 1
+  fi
+  echo "the tests run without a superuser"
 fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
@@ -107,4 +113,52 @@ mutate "writes allowed on tenants"               "grant select on tenants, users
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
 mutate "column readable by PUBLIC"               "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant select (email) on users to public;"
+# One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
+# The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
+VARIANTS=0
+killed() {  # name, SQL that adds the policy
+  if run_tests "$DB_MAIN" -c "begin" -c "$2" >"$WORK/mut.out"; then echo "MUTANT SURVIVED: $1 (the tests did not notice)"; return 1; fi
+  grep "^FAIL" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $1"; cat "$WORK/mut.out"; return 1; }
+  VARIANTS=$((VARIANTS + 1))
+}
+echo "== one operation opened on one table: tests must fail"
+for table in tenants users projects tasks; do
+  tenant=tenant_id; [ "$table" != tenants ] || tenant=id
+  for op in select insert update delete; do
+    before=$VARIANTS
+    for who in everyone "other tenants" colleagues "admins of other tenants" "owner with another tenant claim" "no claims" anonymous; do
+      role=app_user; more=""
+      case "$who" in
+        everyone) rows="true" ;;
+        "other tenants") rows="$tenant is distinct from app.tid()" ;;
+        colleagues) rows="$tenant = app.tid()"
+          # allowed by design, or impossible: a new tenant cannot reuse the id of an existing one
+          case "$table $op" in "tenants select"|"users select"|"tenants insert") continue ;; esac ;;
+        "admins of other tenants") rows="app.is_admin()" ;;
+        "owner with another tenant claim") rows="owner_id = app.uid()"
+          case "$table" in tenants|users) continue ;; esac ;;  # these tables have no owner
+        "no claims") rows="app.uid() is null" ;;
+        anonymous) rows="true"; role=app_anon
+          more="grant usage on schema app to app_anon;" ;;
+      esac
+      case "$op" in
+        insert) rule="with check ($rows)" ;;
+        # projects and tasks keep their own WITH CHECK (policies add up), so only the rows it reaches are opened
+        update) rule="using ($rows) with check (false)"
+          case "$table" in tenants|users) rule="using ($rows) with check (true)" ;; esac
+          [ "$role" = app_user ] || rule="using (true) with check (true)" ;;
+        *) rule="using ($rows)" ;;
+      esac
+      killed "$op on $table opened to $who" "$more grant $op on $table to $role; create policy extra on $table for $op to $role $rule"
+      # the other half of UPDATE: your own rows, handed to somebody else
+      case "$table $op $who" in
+        "projects update no claims"|"tasks update no claims"|*" update anonymous") ;;
+        "projects update "*|"tasks update "*)
+          killed "$op on $table may hand rows to $who" "create policy extra on $table for update to app_user using (false) with check ($rows)" ;;
+      esac
+    done
+    echo "variants rejected: $op on $table, $((VARIANTS - before))"
+  done
+done
+[ "$VARIANTS" -eq 111 ] || { echo "FAIL: $VARIANTS variants ran, expected 111"; exit 1; }
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

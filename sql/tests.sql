@@ -65,6 +65,31 @@ begin
   raise notice 'ok   %', label;
 end $$;
 
+-- as_everyone(statement, expected, label): runs one statement as each identity of t.who and undoes it. expected has one value
+-- per identity: the rows it must return or change, or 'denied' (SQLSTATE 42501).
+create table t.who (n int, who text, uid uuid, tid uuid, arole text, dbrole text);
+create function t.as_everyone(q text, expected text[], label text) returns void language plpgsql as $$
+declare w record; n bigint; got text;
+begin
+  for w in select * from t.who order by t.who.n loop
+    perform set_config('request.jwt.claims', json_build_object('sub', w.uid, 'tenant_id', w.tid, 'app_role', w.arole)::text, true);
+    execute format('set local role %I', w.dbrole);
+    begin
+      execute q;
+      get diagnostics n = row_count;
+      got := n;
+      raise exception using errcode = 'UNDO0';
+    exception
+      when sqlstate 'UNDO0' then null;
+      when insufficient_privilege then got := 'denied';
+      when others then got := sqlstate;
+    end;
+    reset role;
+    if got is distinct from expected[w.n] then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
+  end loop;
+  raise notice 'ok   %', label;
+end $$;
+
 -- Arrange (superuser): two tenants, users, projects and tasks.
 insert into tenants values ('a0000000-0000-0000-0000-000000000001', 'Tenant A'), ('b0000000-0000-0000-0000-000000000001', 'Tenant B');
 insert into users values
@@ -112,7 +137,43 @@ select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from tenants',
 select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from users', 'the anonymous role cannot read users, even with valid claims');
 select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from projects', 'the anonymous role cannot read projects, even with valid claims');
 
--- 4. Writes: WITH CHECK and USING
+-- 4. Every operation on every table, as each identity. The statements have no WHERE, and must not get one: with a WHERE,
+-- PostgreSQL also applies the SELECT policy to an UPDATE or DELETE, which hides a policy that opens only that operation.
+insert into t.who values
+  (1, 'member of tenant A', :ALICE, :A, 'member', 'app_user'),
+  (2, 'admin of tenant A', :ADMINA, :A, 'admin', 'app_user'),
+  (3, 'the same member with a claim for tenant B', :ALICE, :B, 'member', 'app_user'),
+  (4, 'no identity claims', null, null, null, 'app_user'),
+  (5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon');
+select t.as_everyone($$select * from tenants$$, '{1,1,1,0,denied}', 'select on tenants');
+select t.as_everyone($$select * from users$$, '{3,3,1,0,denied}', 'select on users');
+select t.as_everyone($$select * from projects$$, '{1,2,0,0,denied}', 'select on projects');
+select t.as_everyone($$select * from tasks$$, '{2,3,0,0,denied}', 'select on tasks');
+select t.as_everyone($$insert into tenants values (gen_random_uuid(), 'new')$$, '{denied,denied,denied,denied,denied}', 'insert on tenants');
+select t.as_everyone($$insert into users values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied}', 'insert on users, own tenant');
+select t.as_everyone($$insert into users values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied}', 'insert on users, another tenant');
+select t.as_everyone($$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'new')$$, '{denied,1,denied,denied,denied}', 'insert on projects, for a colleague');
+select t.as_everyone($$insert into projects values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, '{denied,denied,1,denied,denied}', 'insert on projects, in another tenant');
+select t.as_everyone($$insert into tasks values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000002', 'new')$$, '{denied,1,denied,denied,denied}', 'insert on tasks, for a colleague');
+select t.as_everyone($$insert into tasks values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'new')$$, '{denied,denied,1,denied,denied}', 'insert on tasks, in another tenant');
+select t.as_everyone($$update tenants set name = 'x'$$, '{denied,denied,denied,denied,denied}', 'update on tenants');
+select t.as_everyone($$update users set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{denied,denied,denied,denied,denied}', 'update on users');
+select t.as_everyone($$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, taking them over');
+select t.as_everyone($$update projects set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,2,0,0,denied}', 'update on projects, giving them to a colleague');
+select t.as_everyone($$update projects set tenant_id = 'b0000000-0000-0000-0000-000000000001'$$, '{denied,denied,0,0,denied}', 'update on projects, moving them to another tenant');
+select t.as_everyone($$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001', project_id = 'c1000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, taking them over');
+select t.as_everyone($$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,3,0,0,denied}', 'update on tasks, giving them to a colleague');
+select t.as_everyone($$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001', project_id = 'c3000000-0000-0000-0000-000000000003'$$, '{denied,denied,0,0,denied}', 'update on tasks, moving them to another tenant');
+select t.as_everyone($$delete from tenants$$, '{denied,denied,denied,denied,denied}', 'delete on tenants');
+select t.as_everyone($$delete from users$$, '{denied,denied,denied,denied,denied}', 'delete on users');
+-- without their tasks, or the foreign key would stop the delete before the rows could be counted
+savepoint with_tasks;
+delete from tasks;
+select t.as_everyone($$delete from projects$$, '{1,2,0,0,denied}', 'delete on projects');
+rollback to savepoint with_tasks;
+select t.as_everyone($$delete from tasks$$, '{2,3,0,0,denied}', 'delete on tasks');
+
+-- 5. Writes: WITH CHECK and USING
 select t.as_changes(:ALICE, :A, 'member', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'new')$$, 1, 'member can insert their own task');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'for adam')$$, '42501', 'member cannot create a task owned by someone else');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'cross')$$, '42501', 'member cannot insert into another tenant');
@@ -132,7 +193,7 @@ select t.as_error(:ALICE, :A, 'member', 'app_user', $$update projects set owner_
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tenants values (gen_random_uuid(), 'rogue')$$, '42501', 'tables without a write grant stay read-only (tenants)');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$update users set email = 'x@example.test'$$, '42501', 'users cannot be modified through the API role');
 
--- 5. Lint: every application table must have RLS enabled AND forced, and at least one policy
+-- 6. Lint: every application table must have RLS enabled AND forced, and at least one policy
 do $$
 declare r record; bad text := '';
 begin
@@ -146,7 +207,7 @@ begin
   raise notice 'ok   every public table has RLS enabled, forced and at least one policy';
 end $$;
 
--- 6. Lint: no privileges granted to PUBLIC on application tables
+-- 7. Lint: no privileges granted to PUBLIC on application tables
 do $$
 declare bad text;
 begin
