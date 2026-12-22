@@ -66,7 +66,8 @@ begin
 end $$;
 
 -- as_everyone(statement, expected, label): runs one statement as each identity of t.who and undoes it. expected has one value
--- per identity: the rows it must return or change, or 'denied' (SQLSTATE 42501, or 0 rows: a grant that RLS leaves without rows is safe).
+-- per identity: the most rows it may return or change; 'denied' is the same as 0. Reaching fewer rows, or being denied with SQLSTATE
+-- 42501, is not a leak: a grant may cover only some columns. What each identity must be able to do is checked in 1, 2 and 5.
 create table t.who (n int, who text, uid uuid, tid uuid, arole text, dbrole text);
 create function t.as_everyone(q text, expected text[], label text) returns void language plpgsql as $$
 declare w record; n bigint; got text;
@@ -85,7 +86,7 @@ begin
       when others then got := sqlstate;
     end;
     reset role;
-    if got is distinct from expected[w.n] and not (expected[w.n] = 'denied' and got = '0') then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
+    if got <> 'denied' and (got !~ '^[0-9]{1,4}$' or got::bigint > replace(expected[w.n], 'denied', '0')::bigint) then raise exception 'FAIL %, as %: expected at most %, got %', label, w.who, expected[w.n], got; end if;
   end loop;
   raise notice 'ok   %', label;
 end $$;
@@ -139,16 +140,17 @@ select t.as_no_access(:ALICE, :A, 'member', 'app_anon', 'select * from projects'
 
 -- 4. Every operation on every table, as each identity. The statements have no WHERE, and must not get one: with a WHERE,
 -- PostgreSQL also applies the SELECT policy to an UPDATE or DELETE, which hides a policy that opens only that operation.
+-- "select 1" needs the privilege on any one column, so it also sees a grant on a single column.
 insert into t.who values
   (1, 'member of tenant A', :ALICE, :A, 'member', 'app_user'),
   (2, 'admin of tenant A', :ADMINA, :A, 'admin', 'app_user'),
   (3, 'the same member with a claim for tenant B', :ALICE, :B, 'member', 'app_user'),
   (4, 'no identity claims', null, null, null, 'app_user'),
   (5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon');
-select t.as_everyone($$select * from tenants$$, '{1,1,1,0,denied}', 'select on tenants');
-select t.as_everyone($$select * from users$$, '{3,3,1,0,denied}', 'select on users');
-select t.as_everyone($$select * from projects$$, '{1,2,0,0,denied}', 'select on projects');
-select t.as_everyone($$select * from tasks$$, '{2,3,0,0,denied}', 'select on tasks');
+select t.as_everyone($$select 1 from tenants$$, '{1,1,1,0,denied}', 'select on tenants');
+select t.as_everyone($$select 1 from users$$, '{3,3,1,0,denied}', 'select on users');
+select t.as_everyone($$select 1 from projects$$, '{1,2,0,0,denied}', 'select on projects');
+select t.as_everyone($$select 1 from tasks$$, '{2,3,0,0,denied}', 'select on tasks');
 select t.as_everyone($$insert into tenants values (gen_random_uuid(), 'new')$$, '{denied,denied,denied,denied,denied}', 'insert on tenants');
 select t.as_everyone($$insert into users values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied}', 'insert on users, own tenant');
 select t.as_everyone($$insert into users values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied}', 'insert on users, another tenant');
@@ -164,11 +166,27 @@ select t.as_everyone($$update projects set tenant_id = 'b0000000-0000-0000-0000-
 select t.as_everyone($$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001', project_id = 'c1000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, taking them over');
 select t.as_everyone($$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,3,0,0,denied}', 'update on tasks, giving them to a colleague');
 select t.as_everyone($$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001', project_id = 'c3000000-0000-0000-0000-000000000003'$$, '{denied,denied,0,0,denied}', 'update on tasks, moving them to another tenant');
+-- One column at a time, for grants such as UPDATE (title). The values are the member's own, so the count is the rows it reaches.
+select t.as_everyone($$update tenants set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied}', 'update on tenants, column id');
+select t.as_everyone($$update tenants set name = 'x'$$, '{denied,denied,denied,denied,denied}', 'update on tenants, column name');
+select t.as_everyone($$update users set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied}', 'update on users, column id');
+select t.as_everyone($$update users set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{denied,denied,denied,denied,denied}', 'update on users, column tenant_id');
+select t.as_everyone($$update users set email = gen_random_uuid()::text$$, '{denied,denied,denied,denied,denied}', 'update on users, column email');
+select t.as_everyone($$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column tenant_id');
+select t.as_everyone($$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column owner_id');
+select t.as_everyone($$update projects set name = 'x'$$, '{1,2,0,0,denied}', 'update on projects, column name');
+select t.as_everyone($$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied}', 'update on tasks, column id');
+select t.as_everyone($$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column tenant_id');
+select t.as_everyone($$update tasks set project_id = 'c1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column project_id');
+select t.as_everyone($$update tasks set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column owner_id');
+select t.as_everyone($$update tasks set title = 'x'$$, '{2,3,0,0,denied}', 'update on tasks, column title');
+select t.as_everyone($$update tasks set done = true$$, '{2,3,0,0,denied}', 'update on tasks, column done');
 select t.as_everyone($$delete from tenants$$, '{denied,denied,denied,denied,denied}', 'delete on tenants');
 select t.as_everyone($$delete from users$$, '{denied,denied,denied,denied,denied}', 'delete on users');
--- without their tasks, or the foreign key would stop the delete before the rows could be counted
+-- without their tasks, or the foreign key would stop these two before the rows could be counted
 savepoint with_tasks;
 delete from tasks;
+select t.as_everyone($$update projects set id = gen_random_uuid()$$, '{1,2,0,0,denied}', 'update on projects, column id');
 select t.as_everyone($$delete from projects$$, '{1,2,0,0,denied}', 'delete on projects');
 rollback to savepoint with_tasks;
 select t.as_everyone($$delete from tasks$$, '{2,3,0,0,denied}', 'delete on tasks');
@@ -179,8 +197,8 @@ select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, ten
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'cross')$$, '42501', 'member cannot insert into another tenant');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'x-project')$$, '23503', 'a task cannot reference a project of another tenant (composite foreign key)');
 select t.as_changes(:ADMINA, :A, 'admin', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'by admin')$$, 1, 'tenant admin can create a task for a member of the tenant');
-select t.as_changes(:ALICE, :A, 'member', $$update tasks set done = true where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot update a colleague task (0 rows)');
-select t.as_changes(:ALICE, :A, 'member', $$update tasks set done = true where title = 'Alice 1'$$, 1, 'member can update their own task');
+select t.as_changes(:ALICE, :A, 'member', $$update tasks set title = 'x' where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot update a colleague task (0 rows)');
+select t.as_changes(:ALICE, :A, 'member', $$update tasks set title = 'Alice, renamed' where title = 'Alice 1'$$, 1, 'member can update their own task');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002' where title = 'Alice 2'$$, '42501', 'member cannot hand a task to someone else (WITH CHECK on update)');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001' where title = 'Alice 2'$$, '42501', 'a row cannot be moved to another tenant');
 select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot delete a colleague task (0 rows)');
@@ -222,6 +240,18 @@ begin
       exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and a.grantee = 0))) g;
   if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
   raise notice 'ok   no grants to PUBLIC on public tables, views and materialized views';
+end $$;
+
+-- 8. Lint: no API role may TRUNCATE a table. RLS does not apply to it, so it would empty the table for every tenant.
+-- The owner of a table can always do it, so this also reports a table that belongs to an API role.
+do $$
+declare bad text;
+begin
+  select string_agg(format('%s (%s)', c.relname, w.dbrole), ' ' order by c.relname, w.dbrole) into bad
+    from pg_class c, (select distinct dbrole from t.who) w
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') and has_table_privilege(w.dbrole, c.oid, 'TRUNCATE');
+  if bad is not null then raise exception 'FAIL lint: an API role can TRUNCATE, by grant or as the owner: %', bad; end if;
+  raise notice 'ok   no API role can TRUNCATE a public table';
 end $$;
 
 rollback;

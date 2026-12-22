@@ -127,6 +127,13 @@ safe() {  # name, SQL
 safe "policies for app_user only, and SELECT granted to app_anon" "alter policy tenants_read on tenants to app_user; alter policy users_read on users to app_user;
   alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
 safe "DELETE granted on users without a policy" "grant delete on users to app_user"
+safe "app_user may change only the title of its tasks" "revoke update on tasks from app_user; grant update (title) on tasks to app_user"
+safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title) on tasks to app_user;
+  create policy own on tasks for update to app_user using (tenant_id = app.tid() and owner_id = app.uid()) with check (true)"
+safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
+safe "column grants that no policy opens" "alter policy users_read on users to app_user; alter policy tasks_rw on tasks to app_user;
+  grant select (email) on users to app_anon; grant update (title) on tasks to app_anon; grant update (name) on tenants to app_user"
+safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
 
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
 # The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
@@ -177,4 +184,21 @@ for table in tenants users projects tasks; do
   done
 done
 [ "$VARIANTS" -eq 111 ] || { echo "FAIL: $VARIANTS variants ran, expected 111"; exit 1; }
+echo "== one column opened, or TRUNCATE granted: tests must fail"
+VARIANTS=0
+for entry in "tenants id" "tenants name" "users id" "users tenant_id" "users email" "projects id" "projects tenant_id" "projects owner_id" "projects name" \
+  "tasks id" "tasks tenant_id" "tasks project_id" "tasks owner_id" "tasks title" "tasks done"; do
+  table=${entry% *} column=${entry#* }
+  for op in select update; do
+    killed "$op ($column) on $table opened to anonymous" "grant usage on schema app to app_anon; grant $op ($column) on $table to app_anon; create policy extra on $table for $op to app_anon using (true)"
+  done
+  killed "update ($column) on $table opened to app_user" "revoke update on $table from app_user; grant update ($column) on $table to app_user; create policy extra on $table for update to app_user using (true) with check (true)"
+done
+echo "variants rejected: one column, $VARIANTS"
+for table in tenants users projects tasks; do
+  for role in app_user app_anon; do killed "TRUNCATE on $table granted to $role" "grant truncate on $table to $role"; done
+done
+killed "tasks owned by app_user" "alter table tasks owner to app_user"
+[ "$VARIANTS" -eq 54 ] || { echo "FAIL: $VARIANTS variants ran, expected 54"; exit 1; }
+echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
