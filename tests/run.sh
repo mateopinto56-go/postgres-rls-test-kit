@@ -11,6 +11,7 @@ SOCK="$WORK"
 CLUSTER=""
 cleanup() {
   [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
+  [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"rls_kit_mut_$$\"" >/dev/null 2>&1 || true
   if [ -n "${OUTSIDER:-}" ]; then
     psql -X -q -d postgres -c "drop database if exists \"$OUTSIDER\"" -c "drop role if exists \"$OUTSIDER\"" >/dev/null 2>&1 || true
   fi
