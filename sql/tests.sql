@@ -200,12 +200,12 @@ select t.as_everyone('users', $$update users set tenant_id = 'a0000000-0000-0000
 select t.as_everyone('users', $$update users set email = gen_random_uuid() || '@example.test'$$, '{denied,denied,denied,denied,denied}', 'update on users, column email');
 select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column tenant_id');
 select t.as_everyone('projects', $$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column owner_id');
-select t.as_everyone('projects', $$update projects set name = 'New name'$$, '{1,2,0,0,denied}', 'update on projects, column name');
+select t.as_everyone('projects', $$update projects set name = 'New ' || gen_random_uuid()$$, '{1,2,0,0,denied}', 'update on projects, column name');
 select t.as_everyone('tasks', $$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied}', 'update on tasks, column id');
 select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column tenant_id');
 select t.as_everyone('tasks', $$update tasks set project_id = 'c1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column project_id');
 select t.as_everyone('tasks', $$update tasks set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column owner_id');
-select t.as_everyone('tasks', $$update tasks set title = 'New title'$$, '{2,3,0,0,denied}', 'update on tasks, column title');
+select t.as_everyone('tasks', $$update tasks set title = 'New ' || gen_random_uuid()$$, '{2,3,0,0,denied}', 'update on tasks, column title');
 select t.as_everyone('tasks', $$update tasks set done = true$$, '{2,3,0,0,denied}', 'update on tasks, column done');
 select t.as_everyone('tenants', $$delete from tenants$$, '{denied,denied,denied,denied,denied}', 'delete on tenants');
 select t.as_everyone('users', $$delete from users$$, '{denied,denied,denied,denied,denied}', 'delete on users');
