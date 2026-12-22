@@ -63,6 +63,12 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
   fi
   grep 'permission denied to set role' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
   echo "unusable test role aborts the run"
+  # The tests need no superuser: a role that skips RLS and may use both API roles is enough.
+  $PSQL -d "$OUTSIDER" -c "grant app_anon to $OUTSIDER"
+  if ! run_tests "$OUTSIDER" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: the tests ask for more than BYPASSRLS and the two API roles"; tail -3 "$WORK/outsider.out"; exit 1
+  fi
+  echo "the tests run without a superuser"
 fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
@@ -107,4 +113,126 @@ mutate "writes allowed on tenants"               "grant select on tenants, users
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
 mutate "column readable by PUBLIC"               "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant select (email) on users to public;"
+mutate "materialized view readable by PUBLIC"    "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create materialized view all_tasks as select * from tasks; grant select on all_tasks to public;"
+mutate "materialized view column readable by PUBLIC" "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create materialized view all_tasks as select * from tasks; grant select (title) on all_tasks to public;"
+# No false alarm: a materialized view kept private and a function with the default EXECUTE for PUBLIC are both normal.
+run_tests "$DB_MAIN" -c "begin" -c "create materialized view all_tasks as select * from tasks" \
+  -c "create function add_one(int) returns int language sql as 'select \$1 + 1'" >"$WORK/out" || { cat "$WORK/out"; exit 1; }
+echo "private materialized view and ordinary function accepted"
+# No false alarm either: a grant that no policy opens reaches 0 rows instead of being denied, and that is just as safe.
+safe() {  # name, SQL
+  run_tests "$DB_MAIN" -c "begin" -c "$2" >"$WORK/out" || { echo "FALSE ALARM: $1"; grep "^FAIL" "$WORK/out"; exit 1; }
+  echo "safe schema accepted: $1"
+}
+safe "policies for app_user only, and SELECT granted to app_anon" "alter policy tenants_read on tenants to app_user; alter policy users_read on users to app_user;
+  alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
+safe "DELETE granted on users without a policy" "grant delete on users to app_user"
+safe "app_user may change only the title of its tasks" "revoke update on tasks from app_user; grant update (title) on tasks to app_user"
+safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title) on tasks to app_user;
+  create policy own on tasks for update to app_user using (tenant_id = app.tid() and owner_id = app.uid()) with check (true)"
+safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
+safe "column grants that no policy opens" "alter policy users_read on users to app_user; alter policy tasks_rw on tasks to app_user;
+  grant select (email) on users to app_anon; grant update (title) on tasks to app_anon; grant update (name) on tenants to app_user"
+safe "length and format checks on the text columns" "alter table tenants add check (length(name) >= 3); alter table projects add check (length(name) >= 3);
+  alter table tasks add check (length(title) >= 3); alter table users add check (email like '%_@_%._%')"
+safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
+
+# One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
+# The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
+VARIANTS=0
+killed() {  # name, SQL that adds the policy, how the failure starts when it is PostgreSQL that reports it
+  if run_tests "$DB_MAIN" -c "begin" -c "$2" >"$WORK/mut.out"; then echo "MUTANT SURVIVED: $1 (the tests did not notice)"; return 1; fi
+  grep "^${3:-FAIL}" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $1"; cat "$WORK/mut.out"; return 1; }
+  VARIANTS=$((VARIANTS + 1))
+}
+echo "== one operation opened on one table: tests must fail"
+for table in tenants users projects tasks; do
+  tenant=tenant_id; [ "$table" != tenants ] || tenant=id
+  for op in select insert update delete; do
+    before=$VARIANTS
+    for who in everyone "other tenants" colleagues "admins of other tenants" "owner with another tenant claim" "no claims" anonymous; do
+      role=app_user; more=""
+      case "$who" in
+        everyone) rows="true" ;;
+        "other tenants") rows="$tenant is distinct from app.tid()" ;;
+        colleagues) rows="$tenant = app.tid()"
+          # allowed by design, or impossible: a new tenant cannot reuse the id of an existing one
+          case "$table $op" in "tenants select"|"users select"|"tenants insert") continue ;; esac ;;
+        "admins of other tenants") rows="app.is_admin()" ;;
+        "owner with another tenant claim") rows="owner_id = app.uid()"
+          case "$table" in tenants|users) continue ;; esac ;;  # these tables have no owner
+        "no claims") rows="app.uid() is null" ;;
+        anonymous) rows="true"; role=app_anon
+          more="grant usage on schema app to app_anon;" ;;
+      esac
+      case "$op" in
+        insert) rule="with check ($rows)" ;;
+        # projects and tasks keep their own WITH CHECK (policies add up), so only the rows it reaches are opened
+        update) rule="using ($rows) with check (false)"
+          # tenants and users have no WITH CHECK of their own, and without claims the one on projects and tasks denies every row
+          case "$table $who" in tenants*|users*|*"no claims") rule="using ($rows) with check (true)" ;; esac
+          [ "$role" = app_user ] || rule="using (true) with check (true)" ;;
+        *) rule="using ($rows)" ;;
+      esac
+      killed "$op on $table opened to $who" "$more grant $op on $table to $role; create policy extra on $table for $op to $role $rule"
+      # the other half of UPDATE: your own rows, handed to somebody else
+      case "$table $op $who" in
+        "projects update no claims"|"tasks update no claims"|*" update anonymous") ;;
+        "projects update "*|"tasks update "*)
+          killed "$op on $table may hand rows to $who" "create policy extra on $table for update to app_user using (false) with check ($rows)" ;;
+      esac
+    done
+    echo "variants rejected: $op on $table, $((VARIANTS - before))"
+  done
+done
+[ "$VARIANTS" -eq 111 ] || { echo "FAIL: $VARIANTS variants ran, expected 111"; exit 1; }
+echo "== one column opened, or TRUNCATE granted: tests must fail"
+VARIANTS=0
+for entry in "tenants id" "tenants name" "users id" "users tenant_id" "users email" "projects id" "projects tenant_id" "projects owner_id" "projects name" \
+  "tasks id" "tasks tenant_id" "tasks project_id" "tasks owner_id" "tasks title" "tasks done"; do
+  table=${entry% *} column=${entry#* }
+  for op in select update; do
+    killed "$op ($column) on $table opened to anonymous" "grant usage on schema app to app_anon; grant $op ($column) on $table to app_anon; create policy extra on $table for $op to app_anon using (true)"
+  done
+  killed "update ($column) on $table opened to app_user" "revoke update on $table from app_user; grant update ($column) on $table to app_user; create policy extra on $table for update to app_user using (true) with check (true)"
+done
+echo "variants rejected: one column, $VARIANTS"
+for table in tenants users projects tasks; do
+  for role in app_user app_anon; do killed "TRUNCATE on $table granted to $role" "grant truncate on $table to $role"; done
+done
+killed "tasks owned by app_user" "alter table tasks owner to app_user"
+[ "$VARIANTS" -eq 54 ] || { echo "FAIL: $VARIANTS variants ran, expected 54"; exit 1; }
+echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
+echo "== rows swapped, or legitimate access lost: tests must fail"
+VARIANTS=0
+ADAM="'a2000000-0000-0000-0000-000000000002'"
+swap() {  # operation, table, rows it loses, rows of somebody else it gains
+  local checks_all="" checks_none=""
+  if [ "$1" = update ]; then checks_all="with check (true)" checks_none="with check (false)"; fi
+  killed "$1 on $2 swaps ($3) for ($4)" "create policy lost on $2 as restrictive for $1 to app_user using (($3) is not true) $checks_all; create policy gained on $2 for $1 to app_user using ($4) $checks_none"
+}
+swap select tenants "id = app.tid()" "id <> app.tid()"
+swap select users "email = 'adam@example.test'" "tenant_id <> app.tid()"
+for op in select update delete; do
+  for table in projects tasks; do
+    own="owner_id = app.uid()"; [ "$table" = projects ] || own="title = 'Alice 1'"
+    swap "$op" "$table" "$own and not app.is_admin()" "tenant_id = app.tid() and owner_id = $ADAM and not app.is_admin()"
+    swap "$op" "$table" "owner_id = $ADAM and app.is_admin()" "tenant_id <> app.tid() and app.is_admin()"
+  done
+done
+# fewer rows than before, and one of them from another tenant
+swap select projects "app.is_admin() and tenant_id = app.tid() and owner_id <> app.uid()" "app.is_admin()"
+for op in select update delete; do
+  for table in projects tasks; do
+    killed "tenant admins lose $op on $table" "create policy lost on $table as restrictive for $op to app_user using (not app.is_admin() or owner_id = app.uid())"
+    killed "$op on $table not granted" "revoke $op on $table from app_user" "permission denied for table $table"
+  done
+done
+for table in projects tasks; do
+  killed "tenant admins lose insert on $table" "create policy lost on $table as restrictive for insert to app_user with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
+done
+for table in tenants users; do killed "tenant admins lose select on $table" "create policy lost on $table as restrictive for select to app_user using (not app.is_admin())"; done
+killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
+[ "$VARIANTS" -eq 32 ] || { echo "FAIL: $VARIANTS variants ran, expected 32"; exit 1; }
+echo "variants rejected: rows swapped or access lost, $VARIANTS"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
