@@ -23,7 +23,7 @@ Run only the tests against your own schema: load it into a database, adapt the a
 
 ## Using it with Supabase
 
-Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. We have not run these steps on a Supabase project.
+Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. Supabase projects can grant every privilege on new `public` tables to `anon` and `authenticated` ([default privileges](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), and then the check that `users` cannot be modified fails. In `sql/schema.sql`, after the `create table` statements and before the `grant` ones, add `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. We have not run these steps on a Supabase project.
 
 ## Limits
 
