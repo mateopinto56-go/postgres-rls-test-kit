@@ -119,6 +119,14 @@ mutate "materialized view column readable by PUBLIC" "grant select on tenants, u
 run_tests "$DB_MAIN" -c "begin" -c "create materialized view all_tasks as select * from tasks" \
   -c "create function add_one(int) returns int language sql as 'select \$1 + 1'" >"$WORK/out" || { cat "$WORK/out"; exit 1; }
 echo "private materialized view and ordinary function accepted"
+# No false alarm either: a grant that no policy opens reaches 0 rows instead of being denied, and that is just as safe.
+safe() {  # name, SQL
+  run_tests "$DB_MAIN" -c "begin" -c "$2" >"$WORK/out" || { echo "FALSE ALARM: $1"; grep "^FAIL" "$WORK/out"; exit 1; }
+  echo "safe schema accepted: $1"
+}
+safe "policies for app_user only, and SELECT granted to app_anon" "alter policy tenants_read on tenants to app_user; alter policy users_read on users to app_user;
+  alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
+safe "DELETE granted on users without a policy" "grant delete on users to app_user"
 
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
 # The base policies stay in place. Each variant lives in a transaction that sql/tests.sql rolls back.
@@ -152,7 +160,8 @@ for table in tenants users projects tasks; do
         insert) rule="with check ($rows)" ;;
         # projects and tasks keep their own WITH CHECK (policies add up), so only the rows it reaches are opened
         update) rule="using ($rows) with check (false)"
-          case "$table" in tenants|users) rule="using ($rows) with check (true)" ;; esac
+          # tenants and users have no WITH CHECK of their own, and without claims the one on projects and tasks denies every row
+          case "$table $who" in tenants*|users*|*"no claims") rule="using ($rows) with check (true)" ;; esac
           [ "$role" = app_user ] || rule="using (true) with check (true)" ;;
         *) rule="using ($rows)" ;;
       esac

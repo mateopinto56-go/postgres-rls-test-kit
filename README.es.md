@@ -21,7 +21,7 @@ CI ejecuta las pruebas con PostgreSQL 16 (`.github/workflows/ci.yml`); CI no pru
 
 Necesita `psql`, `initdb` y `pg_ctl` en el PATH, además de `python3` (`tests/run.sh` lo usa para generar las variantes rotas): sin `PGHOST` levanta un clúster local desechable en una carpeta temporal y lo elimina. Para usar un servidor existente, define las variables `PG*` estándar (ver `examples/pg-connection.example.conf`; CI usa un contenedor de servicio). En ese servidor el script borra las bases de datos que crea, pero los roles `app_user` y `app_anon` se quedan: `sql/schema.sql` los crea si no existen, y los roles son de todo el servidor. Antes de borrarlos, comprueba que nada tuyo los usa.
 
-Para ejecutar solo las pruebas contra tu propio esquema: cárgalo en una base de datos, adapta la sección de preparación de `sql/tests.sql` y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
+Para ejecutar solo las pruebas contra tu propio esquema: cárgalo en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), adapta la sección de preparación de `sql/tests.sql` y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
 
 ## Uso con Supabase
 
@@ -30,6 +30,8 @@ Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquil
 ## Límites
 
 Prueba las políticas y permisos que escribes; no puede encontrar una política en la que no pensaste. La comprobación de RLS cubre las tablas normales y las particionadas de `public`; las vistas y las tablas foráneas no se comprueban. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes. Las funciones que `PUBLIC` puede ejecutar no se avisan: PostgreSQL concede ese permiso en cada función nueva, y un esquema normal fallaría siempre. Las peligrosas son las `SECURITY DEFINER`, que se saltan RLS cuando su dueño se la salta; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lista las de `public`.
+
+Las comprobaciones trabajan con filas enteras de los datos de ejemplo. No detectan: `TRUNCATE` concedido a un rol de la API (RLS no se le aplica); un permiso sobre columnas sueltas a un rol de la API, como `grant select (email) on users to app_anon`; una clave foránea con `ON DELETE CASCADE`, que borra filas que RLS protegería; un rol de la API que es dueño de una tabla o miembro de un rol con `BYPASSRLS`; ni una política que depende de un valor que el ejemplo no tiene, como `using (done)` u otro `app_role`. Tampoco avisan de una vista o vista materializada concedida a un rol de la API en vez de a `PUBLIC`.
 
 ## Licencia
 

@@ -21,7 +21,7 @@ CI runs the tests against PostgreSQL 16 (`.github/workflows/ci.yml`); other vers
 
 Needs `psql`, `initdb` and `pg_ctl` on the PATH, plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container). On that server the script drops the databases it creates, but the roles `app_user` and `app_anon` stay: `sql/schema.sql` creates them if they do not exist, and roles belong to the whole server. Before you drop them, make sure nothing of yours uses them.
 
-Run only the tests against your own schema: load it into a database, adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
+Run only the tests against your own schema: load it into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
 
 ## Using it with Supabase
 
@@ -30,6 +30,8 @@ Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role 
 ## Limits
 
 It tests the policies and grants you write; it cannot find a policy you forgot to think about. The RLS lint covers ordinary and partitioned tables in `public`; views and foreign tables are not linted. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers. Functions that `PUBLIC` may execute are not reported: PostgreSQL grants that on every new function, so a normal schema would always fail. The dangerous ones are `SECURITY DEFINER`, which skip RLS when their owner does; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lists the ones in `public`.
+
+The checks work on whole rows of the example data. They do not notice: `TRUNCATE` granted to an API role (RLS does not apply to it); a grant on single columns to an API role, such as `grant select (email) on users to app_anon`; a foreign key with `ON DELETE CASCADE`, which deletes rows RLS would protect; an API role that owns a table or belongs to a role with `BYPASSRLS`; or a policy that depends on a value the example does not have, such as `using (done)` or another `app_role`. A view or materialized view granted to an API role, instead of to `PUBLIC`, is not reported either.
 
 ## License
 

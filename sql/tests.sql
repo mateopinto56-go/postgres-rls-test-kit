@@ -66,7 +66,7 @@ begin
 end $$;
 
 -- as_everyone(statement, expected, label): runs one statement as each identity of t.who and undoes it. expected has one value
--- per identity: the rows it must return or change, or 'denied' (SQLSTATE 42501).
+-- per identity: the rows it must return or change, or 'denied' (SQLSTATE 42501, or 0 rows: a grant that RLS leaves without rows is safe).
 create table t.who (n int, who text, uid uuid, tid uuid, arole text, dbrole text);
 create function t.as_everyone(q text, expected text[], label text) returns void language plpgsql as $$
 declare w record; n bigint; got text;
@@ -85,7 +85,7 @@ begin
       when others then got := sqlstate;
     end;
     reset role;
-    if got is distinct from expected[w.n] then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
+    if got is distinct from expected[w.n] and not (expected[w.n] = 'denied' and got = '0') then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
   end loop;
   raise notice 'ok   %', label;
 end $$;
