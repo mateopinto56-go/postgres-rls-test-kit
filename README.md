@@ -23,7 +23,7 @@ Run only the tests against your own schema: load it into a database, adapt the a
 
 ## Using it with Supabase
 
-Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. The assertions themselves do not change.
+Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. We have not run these steps on a Supabase project.
 
 ## Limits
 

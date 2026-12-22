@@ -23,7 +23,7 @@ Para ejecutar solo las pruebas contra tu propio esquema: cárgalo en una base de
 
 ## Uso con Supabase
 
-Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquilino y rol de `auth.jwt()`), usa el rol `authenticated` en lugar de `app_user` y `SET LOCAL ROLE authenticated` en los ayudantes. Las aserciones no cambian.
+Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquilino y rol de `auth.jwt()`), usa el rol `authenticated` en lugar de `app_user` y `SET LOCAL ROLE authenticated` en los ayudantes. Casi todas las aserciones de `sql/tests.sql` llevan además el rol como argumento: cambia ahí `'app_user'` por `'authenticated'` y `'app_anon'` por `'anon'`. No hemos ejecutado estos pasos en un proyecto de Supabase.
 
 ## Límites
 
