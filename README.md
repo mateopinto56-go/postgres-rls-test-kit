@@ -8,7 +8,7 @@ A pure-SQL kit to **test PostgreSQL row level security (RLS) honestly**: a small
 - `sql/tests.sql`: 37 checks in one transaction that ends in `ROLLBACK`. Helpers switch to a real role with `SET LOCAL ROLE` (superusers bypass RLS, so testing as a superuser proves nothing): `as_count` (rows visible), `as_changes` (rows affected by a write), `as_error` (a statement must fail with a given SQLSTATE), `as_no_access`. It also lints that every public table has RLS enabled **and forced** and at least one policy, and that no table or column in `public` is granted to `PUBLIC`.
 - `tests/run.sh`: runs the tests on the example (must pass) and on **eleven deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK` on tasks and on projects, RLS not forced, anonymous read access on tasks and on projects, writes allowed on a read-only table, a table without RLS, a partitioned table without RLS, a column readable by `PUBLIC`) that the tests must reject. If a mutant survives, the tests have a hole.
 
-Known hole: an extra policy that opens only `DELETE` to every row passes these tests today, and so does one that opens only `UPDATE` while its `WITH CHECK` stays strict. The checks for those writes use a `WHERE`, and PostgreSQL then applies the `SELECT` policy too, which hides the problem.
+Known hole: an extra policy that opens only `DELETE` to every row passes these tests today, and so does one that opens only `UPDATE`, whether its `WITH CHECK` is strict or `true`. The checks for those writes use a `WHERE`, and PostgreSQL then applies the `SELECT` policy too, which hides the problem.
 
 ## Install and run
 
