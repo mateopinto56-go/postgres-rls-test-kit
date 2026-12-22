@@ -11,6 +11,8 @@ cleanup() {
 }
 trap cleanup EXIT
 if [ -z "${PGHOST:-}" ]; then
+  # libpq prefers these two to PGHOST: inherited, they would send the whole check to another server.
+  unset PGSERVICE PGHOSTADDR
   initdb -D "$dir/data" -A trust -U postgres >/dev/null
   export PGHOST="$dir" PGPORT=$((20000 + RANDOM % 20000)) PGUSER=postgres
   pg_ctl -D "$dir/data" -o "-p $PGPORT -k $dir -c listen_addresses=''" -l "$dir/log" -w start >/dev/null
