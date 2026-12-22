@@ -6,7 +6,7 @@ A pure-SQL kit to **test PostgreSQL row level security (RLS) honestly**: a small
 
 - `sql/schema.sql`: tenant isolation + per-owner isolation + tenant admin, `FORCE ROW LEVEL SECURITY`, a composite foreign key so a task cannot point at another tenant's project, and an `app_anon` role with no privileges. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
 - `sql/tests.sql`: 37 checks in one transaction that ends in `ROLLBACK`. Helpers switch to a real role with `SET LOCAL ROLE` (superusers bypass RLS, so testing as a superuser proves nothing): `as_count` (rows visible), `as_changes` (rows affected by a write), `as_error` (a statement must fail with a given SQLSTATE), `as_no_access`. It also lints that every public table has RLS enabled **and forced** and at least one policy, and that nothing is granted to `PUBLIC`.
-- `tests/run.sh`: runs the tests on the example (must pass) and on **ten deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK` on tasks and on projects, RLS not forced, anonymous read access on tasks and on projects, writes allowed on a read-only table, a table without RLS, a partitioned table without RLS) that the tests must reject. If a mutant survives, the tests have a hole.
+- `tests/run.sh`: runs the tests on the example (must pass) and on **eleven deliberately broken variants** (a policy opened to everyone, a missing owner check, a weak `WITH CHECK` on tasks and on projects, RLS not forced, anonymous read access on tasks and on projects, writes allowed on a read-only table, a table without RLS, a partitioned table without RLS, a column readable by `PUBLIC`) that the tests must reject. If a mutant survives, the tests have a hole.
 
 ## Install and run
 
@@ -15,7 +15,9 @@ git clone <this repo> && cd postgres-rls-test-kit
 bash tests/run.sh
 ```
 
-Needs `psql`, `initdb` and `pg_ctl` on the PATH: with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
+CI runs the tests against PostgreSQL 16 (`.github/workflows/ci.yml`); other versions are not tested in CI.
+
+Needs `psql`, `initdb` and `pg_ctl` on the PATH, plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container).
 
 Run only the tests against your own schema: load it into a database, adapt the arrange section of `sql/tests.sql`, then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`.
 

@@ -9,8 +9,13 @@ cd "$(dirname "$0")/.."
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/rlskit.XXXXXX")
 SOCK="$WORK"
 CLUSTER=""
+# Only what this run created, recorded after each successful create. Set here so inherited variables never count.
+CREATED_DBS=""
+CREATED_ROLE=""
 cleanup() {
-  [ -n "${DB_MAIN:-}" ] && psql -X -q -d postgres -c "drop database if exists \"$DB_MAIN\"" >/dev/null 2>&1 || true
+  local db
+  for db in $CREATED_DBS; do psql -X -q -d postgres -c "drop database if exists \"$db\"" >/dev/null 2>&1 || true; done
+  if [ -n "$CREATED_ROLE" ]; then psql -X -q -d postgres -c "drop role if exists \"$CREATED_ROLE\"" >/dev/null 2>&1 || true; fi
   if [ -n "$CLUSTER" ]; then pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true; fi
   rm -rf "$WORK" "$SOCK"
 }
@@ -29,13 +34,34 @@ fi
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
 DB_MAIN="rls_kit_$$"
 
-fresh_db() { $PSQL -d postgres -c "drop database if exists \"$1\"" -c "create database \"$1\""; }
+# Fails if the database already exists: it belongs to someone else.
+fresh_db() { $PSQL -d postgres -c "create database \"$1\""; CREATED_DBS="$CREATED_DBS$1 "; }
+drop_db() { $PSQL -d postgres -c "drop database \"$1\"" >/dev/null; CREATED_DBS="${CREATED_DBS/"$1 "/}"; }
 
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
 $PSQL -d "$DB_MAIN" -f sql/schema.sql
-$PSQL -d "$DB_MAIN" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ALL RLS)" | sed -E 's/^.*NOTICE:  //' | tee "$WORK/out"
+# Keep the ERROR line too: it is the one that names the failed check.
+run_tests() { $PSQL -d "$1" "${@:2}" -f sql/tests.sql 2>&1 | grep -E "(NOTICE:|ERROR:|ALL RLS)" | sed -E 's/^.*(NOTICE|ERROR):  //'; }
+run_tests "$DB_MAIN" | tee "$WORK/out"
 grep -q "ALL RLS TESTS PASSED" "$WORK/out"
+
+# Self-check: a connection that cannot SET ROLE app_anon must abort, not report "the anonymous role cannot read".
+if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = current_user')" = t ]; then
+  OUTSIDER="rls_kit_outsider_$$"
+  fresh_db "$OUTSIDER"
+  $PSQL -d "$OUTSIDER" -f sql/schema.sql
+  $PSQL -d "$OUTSIDER" -c "create role $OUTSIDER bypassrls"
+  CREATED_ROLE="$OUTSIDER"
+  $PSQL -d "$OUTSIDER" -c "grant app_user to $OUTSIDER" \
+    -c "grant create on database $OUTSIDER to $OUTSIDER" -c "grant usage on schema app to $OUTSIDER" \
+    -c "grant all on all tables in schema public to $OUTSIDER"
+  if run_tests "$OUTSIDER" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: tests passed although the connection cannot use role app_anon"; exit 1
+  fi
+  grep 'permission denied to set role' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
+  echo "unusable test role aborts the run"
+fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
 mutate() {
@@ -50,11 +76,12 @@ if src not in s:
 print(s.replace(src, dst, 1))
 PY
   $PSQL -d "$db" -f "$WORK/mut.sql"
-  if $PSQL -d "$db" -f sql/tests.sql >/dev/null 2>&1; then
-    echo "MUTANT SURVIVED: $name (the tests did not notice)"; $PSQL -d postgres -c "drop database \"$db\"" >/dev/null; return 1
+  if run_tests "$db" >"$WORK/mut.out"; then
+    echo "MUTANT SURVIVED: $name (the tests did not notice)"; return 1
   fi
+  grep "^FAIL" "$WORK/mut.out" >/dev/null || { echo "no FAIL line reported for: $name"; return 1; }
   echo "mutant killed: $name"
-  $PSQL -d postgres -c "drop database \"$db\"" >/dev/null
+  drop_db "$db"
 }
 echo "== broken schemas: tests must fail"
 mutate "policy lets every tenant row through"  "using (id = app.tid())"  "using (true)"
@@ -77,4 +104,5 @@ mutate "anonymous role reads projects"          "grant select on tenants, users 
 mutate "writes allowed on tenants"               "grant select on tenants, users to app_user;" "grant select, insert on tenants, users to app_user; create policy tenants_ins on tenants for insert with check (true);"
 mutate "table left without RLS"                  "alter table users enable row level security;    alter table users force row level security;" ""
 mutate "partitioned table left without RLS"     "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; create table audit_log (id bigint not null, tenant_id uuid not null) partition by list (tenant_id); grant select on audit_log to app_user;"
+mutate "column readable by PUBLIC"               "grant select on tenants, users to app_user;" "grant select on tenants, users to app_user; grant select (email) on users to public;"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

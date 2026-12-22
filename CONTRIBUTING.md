@@ -5,6 +5,7 @@ Thanks for your interest in improving postgres-rls-test-kit. Small, focused chan
 ## Requirements
 
 - Bash
+- Python 3 (builds the broken schema variants)
 - PostgreSQL client and server tools (`psql`, `initdb`, `pg_ctl`) on your PATH
 
 ## Setup

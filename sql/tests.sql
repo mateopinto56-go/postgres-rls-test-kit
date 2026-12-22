@@ -37,9 +37,10 @@ end $$;
 create function t.as_error(uid uuid, tid uuid, arole text, dbrole text, q text, expected text, label text) returns void language plpgsql as $$
 declare got text := 'none';
 begin
+  -- outside the handler: not being allowed to SET ROLE must abort, not count as the expected denial
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  execute format('set local role %I', dbrole);
   begin
-    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
-    execute format('set local role %I', dbrole);
     execute q;
   exception when others then got := sqlstate;
   end;
@@ -52,9 +53,10 @@ end $$;
 create function t.as_no_access(uid uuid, tid uuid, arole text, dbrole text, q text, label text) returns void language plpgsql as $$
 declare n bigint := 0;
 begin
+  -- outside the handler: not being allowed to SET ROLE must abort, not count as "no access"
+  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  execute format('set local role %I', dbrole);
   begin
-    perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
-    execute format('set local role %I', dbrole);
     execute format('select count(*) from (%s) s', q) into n;
   exception when insufficient_privilege then n := 0;
   end;
@@ -146,10 +148,13 @@ end $$;
 
 -- 6. Lint: no privileges granted to PUBLIC on application tables
 do $$
-declare n int;
+declare bad text;
 begin
-  select count(*) into n from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC';
-  if n > 0 then raise exception 'FAIL lint: % grant(s) to PUBLIC on public tables', n; end if;
+  select string_agg(table_name, ' ' order by table_name) into bad from (
+    select table_name from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC'
+    union  -- column grants such as GRANT SELECT (email) do not appear in the table view
+    select table_name from information_schema.column_privileges where table_schema = 'public' and grantee = 'PUBLIC') g;
+  if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
   raise notice 'ok   no grants to PUBLIC on public tables';
 end $$;
 
