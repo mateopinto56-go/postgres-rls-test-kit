@@ -24,3 +24,14 @@ jobs:
       - run: bash tests/leftover.sh
       - run: bash tests/ownership.sh
       - run: bash tests/language.sh
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install postgresql@16 && echo "$(brew --prefix postgresql@16)/bin" >> "$GITHUB_PATH"
+      - run: bash tests/run.sh
+      - run: bash tests/tmpdir.sh
+      - run: bash tests/leftover.sh
+      - run: bash tests/ownership.sh
+      - run: bash tests/language.sh
