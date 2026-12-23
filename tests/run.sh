@@ -127,8 +127,8 @@ safe() {  # name, SQL
 safe "policies for app_user only, and SELECT granted to app_anon" "alter policy tenants_read on tenants to app_user; alter policy users_read on users to app_user;
   alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
 safe "DELETE granted on users without a policy" "grant delete on users to app_user"
-safe "app_user may change only the title of its tasks" "revoke update on tasks from app_user; grant update (title) on tasks to app_user"
-safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title) on tasks to app_user;
+safe "app_user may change only the title and done of its tasks" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user"
+safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user;
   create policy own on tasks for update to app_user using (tenant_id = app.tid() and owner_id = app.uid()) with check (true)"
 safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
 safe "column grants that no policy opens" "alter policy users_read on users to app_user; alter policy tasks_rw on tasks to app_user;
@@ -234,7 +234,8 @@ for table in projects tasks; do
   killed "tenant admins lose insert on $table" "create policy lost on $table as restrictive for insert to app_user with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
 done
 for table in tenants users; do killed "tenant admins lose select on $table" "create policy lost on $table as restrictive for select to app_user using (not app.is_admin())"; done
+killed "update (done) on tasks not granted" "revoke update on tasks from app_user; grant update (title) on tasks to app_user" "permission denied for table tasks"
 killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
-[ "$VARIANTS" -eq 32 ] || { echo "FAIL: $VARIANTS variants ran, expected 32"; exit 1; }
+[ "$VARIANTS" -eq 33 ] || { echo "FAIL: $VARIANTS variants ran, expected 33"; exit 1; }
 echo "variants rejected: rows swapped or access lost, $VARIANTS"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
