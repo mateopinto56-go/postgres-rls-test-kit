@@ -99,7 +99,7 @@ begin
     end;
     reset role;
     if got = 'denied' then continue; end if;
-    if got <> replace(expected[w.n], 'denied', '0') then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
+    if got is distinct from replace(expected[w.n], 'denied', '0') then raise exception 'FAIL %, as %: expected %, got %', label, w.who, expected[w.n], got; end if;
     if exists (select from unnest(ids) i where i is not null and i not in (select l.id from t.allowed l where l.tbl = as_everyone.tbl and l.n = w.n)) then
       raise exception 'FAIL %, as %: the number of rows is right, but one of them belongs to somebody else', label, w.who;
     end if;

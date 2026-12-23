@@ -241,4 +241,18 @@ killed "update (done) on tasks not granted" "revoke update on tasks from app_use
 killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
 [ "$VARIANTS" -eq 35 ] || { echo "FAIL: $VARIANTS variants ran, expected 35"; exit 1; }
 echo "variants rejected: rows swapped or access lost, $VARIANTS"
+# A copy of the tests changed the way somebody adapting them would. It must still report the problem.
+adapted() {  # name, text in sql/tests.sql, its replacement, SQL to run first
+  python3 -I - "$WORK/adapted.sql" "$2" "$3" <<'PY'
+import sys
+s = open("sql/tests.sql").read()
+if s.count(sys.argv[2]) != 1: sys.exit("text to adapt not found once: " + sys.argv[2])
+open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3]))
+PY
+  if $PSQL -d "$DB_MAIN" -c "begin" -c "$4" -f "$WORK/adapted.sql" >"$WORK/out" 2>&1; then echo "MUTANT SURVIVED: $1 (the tests did not notice)"; exit 1; fi
+  grep "FAIL" "$WORK/out" >/dev/null || { cat "$WORK/out"; exit 1; }
+  echo "adapted tests still fail: $1"
+}
+adapted "a sixth identity with no expected value" "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon');" \
+  "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'), (6, 'member of tenant B', :BOB, :B, 'member', 'app_user');" "select 1"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
