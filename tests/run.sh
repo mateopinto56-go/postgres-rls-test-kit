@@ -137,6 +137,7 @@ safe "policies for app_user only, and SELECT granted to app_anon" "alter policy 
   alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
 safe "DELETE granted on users without a policy" "grant delete on users to app_user"
 safe "app_user may change only the title and done of its tasks" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user"
+safe "app_user may change only the done of its tasks" "revoke update on tasks from app_user; grant update (done) on tasks to app_user"
 safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user;
   create policy own on tasks for update to app_user using (tenant_id = app.tid() and owner_id = app.uid()) with check (true)"
 safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
