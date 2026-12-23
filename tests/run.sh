@@ -24,6 +24,15 @@ trap cleanup EXIT
 if [ -z "${PGHOST:-}" ]; then
   # libpq prefers these two to PGHOST: inherited, they would send the whole run to another server.
   unset PGSERVICE PGHOSTADDR
+  # Debian, Ubuntu and Homebrew's versioned packages leave initdb outside the PATH: use the newest one there.
+  if ! command -v initdb >/dev/null; then
+    PGBIN=$(ls -d /usr/lib/postgresql/*/bin/initdb /opt/homebrew/opt/postgresql@*/bin/initdb /usr/local/opt/postgresql@*/bin/initdb 2>/dev/null | sort -V | tail -1 || true)
+    if [ -z "$PGBIN" ]; then
+      echo "tests/run.sh: initdb not found. Install PostgreSQL (Debian/Ubuntu: apt install postgresql; macOS: brew install postgresql@16), or set PGHOST to use a server you already have." >&2
+      exit 2
+    fi
+    export PATH="$PATH:${PGBIN%/initdb}"
+  fi
   CLUSTER="$WORK"
   # PostgreSQL refuses a Unix socket path longer than about 100 bytes, so a long TMPDIR gets its socket folder in /tmp.
   if [ ${#WORK} -gt 80 ]; then SOCK=$(mktemp -d /tmp/rlskit-sock.XXXXXX); fi
