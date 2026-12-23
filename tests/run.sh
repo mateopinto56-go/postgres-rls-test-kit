@@ -255,4 +255,6 @@ PY
 }
 adapted "a sixth identity with no expected value" "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon');" \
   "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'), (6, 'member of tenant B', :BOB, :B, 'member', 'app_user');" "select 1"
+adapted "SELECT in capitals, and a tenant swapped for another" '$$select id from tenants$$' '$$SELECT id FROM tenants$$' \
+  "create policy lost on tenants as restrictive for select to app_user using ((id = app.tid()) is not true); create policy gained on tenants for select to app_user using (id <> app.tid())"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

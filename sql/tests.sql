@@ -81,7 +81,7 @@ begin
     execute format('set local role %I', w.dbrole);
     ids := null;
     begin
-      if q like 'select %' then
+      if q ~* '^\s*select\M' then
         execute format('select count(*), array_agg(s.id) from (%s) s', q) into n, ids;
       else
         execute q;
