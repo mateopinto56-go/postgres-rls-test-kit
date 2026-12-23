@@ -24,7 +24,7 @@ trap cleanup EXIT
 if [ -z "${PGHOST:-}" ]; then
   # libpq prefers these two to PGHOST: inherited, they would send the whole run to another server.
   unset PGSERVICE PGHOSTADDR
-  # Debian, Ubuntu and Homebrew's versioned packages leave initdb outside the PATH: use the newest one there.
+  # Debian, Ubuntu and Homebrew's versioned packages leave initdb outside the PATH: use the one there.
   if ! command -v initdb >/dev/null; then
     PGBIN=$(ls -d /usr/lib/postgresql/*/bin/initdb /opt/homebrew/opt/postgresql@*/bin/initdb /usr/local/opt/postgresql@*/bin/initdb 2>/dev/null | sort -V | tail -1 || true)
     if [ -z "$PGBIN" ]; then
