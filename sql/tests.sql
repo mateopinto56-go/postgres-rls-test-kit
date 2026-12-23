@@ -69,10 +69,11 @@ end $$;
 -- per identity: the exact number of rows it returns or changes. 'denied' is 0 rows or SQLSTATE 42501. Whatever the number, each row
 -- must be one that t.allowed gives to that identity: losing one row and gaining one of somebody else adds up the same. A SELECT must
 -- return the column id. Being denied is accepted for any value, since a grant may cover only some columns: 1, 2 and 5 check that the
--- grants are there.
+-- grants are there. refusal is one more SQLSTATE to take as denied. Only the changes of id use it, with P0001: a trigger that keeps
+-- id from changing raises it. Anywhere else a trigger that stops at one row could hide that the others are open.
 create table t.who (n int, who text, uid uuid, tid uuid, arole text, dbrole text);
 create table t.allowed (tbl text, n int, id uuid);
-create function t.as_everyone(tbl text, q text, expected text[], label text) returns void language plpgsql as $$
+create function t.as_everyone(tbl text, q text, expected text[], label text, refusal text default null) returns void language plpgsql as $$
 declare w record; n bigint; got text; ids uuid[]; before text[]; after text[]; place text := format('select array_agg(id || '' '' || ctid) from %I', tbl);
 begin
   execute place into before;
@@ -97,7 +98,7 @@ begin
     exception
       when sqlstate 'UNDO0' then null;
       when insufficient_privilege then got := 'denied';
-      when others then got := sqlstate;
+      when others then got := case when sqlstate = refusal then 'denied' else sqlstate end;
     end;
     reset role;
     if got = 'denied' then continue; end if;
@@ -203,7 +204,7 @@ select t.as_everyone('users', $$update users set email = gen_random_uuid() || '@
 select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column tenant_id');
 select t.as_everyone('projects', $$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied}', 'update on projects, column owner_id');
 select t.as_everyone('projects', $$update projects set name = 'New ' || gen_random_uuid()$$, '{1,2,0,0,denied}', 'update on projects, column name');
-select t.as_everyone('tasks', $$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied}', 'update on tasks, column id');
+select t.as_everyone('tasks', $$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied}', 'update on tasks, column id', 'P0001');
 select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column tenant_id');
 select t.as_everyone('tasks', $$update tasks set project_id = 'c1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column project_id');
 select t.as_everyone('tasks', $$update tasks set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied}', 'update on tasks, column owner_id');
@@ -214,7 +215,7 @@ select t.as_everyone('users', $$delete from users$$, '{denied,denied,denied,deni
 -- without their tasks, or the foreign key would stop these two before the rows could be counted
 savepoint with_tasks;
 delete from tasks;
-select t.as_everyone('projects', $$update projects set id = gen_random_uuid()$$, '{1,2,0,0,denied}', 'update on projects, column id');
+select t.as_everyone('projects', $$update projects set id = gen_random_uuid()$$, '{1,2,0,0,denied}', 'update on projects, column id', 'P0001');
 select t.as_everyone('projects', $$delete from projects$$, '{1,2,0,0,denied}', 'delete on projects');
 rollback to savepoint with_tasks;
 select t.as_everyone('tasks', $$delete from tasks$$, '{2,3,0,0,denied}', 'delete on tasks');

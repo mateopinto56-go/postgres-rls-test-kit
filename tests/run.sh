@@ -148,6 +148,8 @@ safe "length and format checks on the text columns" "alter table tenants add che
 safe "a dropped column that PUBLIC could read" "alter table users add column old text; grant select (old) on users to public; alter table users drop column old"
 safe "a trigger that keeps finished tasks from being deleted" "create function keep_done() returns trigger language plpgsql as 'begin if old.done then raise exception ''finished''; end if; return old; end';
   create trigger keep_done before delete on tasks for each row execute function keep_done()"
+safe "an id that a trigger keeps from changing" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id then raise exception ''id cannot change''; end if; return new; end';
+  create trigger keep_id before update on projects for each row execute function keep_id(); create trigger keep_id before update on tasks for each row execute function keep_id()"
 safe "unique project names" "alter table projects add unique (tenant_id, name)"
 safe "unique task titles" "alter table tasks add unique (project_id, title)"
 safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
