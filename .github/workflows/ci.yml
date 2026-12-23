@@ -23,3 +23,4 @@ jobs:
       - run: bash tests/tmpdir.sh
       - run: bash tests/leftover.sh
       - run: bash tests/ownership.sh
+      - run: bash tests/language.sh

@@ -34,6 +34,10 @@ if [ -z "${PGHOST:-}" ]; then
 fi
 
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
+# Some checks below read PostgreSQL's own messages, so ask for them in English. Only a superuser may.
+if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = current_user')" = t ]; then
+  export PGOPTIONS="${PGOPTIONS:-} -c lc_messages=C"
+fi
 DB_MAIN="rls_kit_$$"
 
 # Fails if the database already exists: it belongs to someone else.
