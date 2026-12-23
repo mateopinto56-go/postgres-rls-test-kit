@@ -146,6 +146,8 @@ safe "column grants that no policy opens" "alter policy users_read on users to a
 safe "length and format checks on the text columns" "alter table tenants add check (length(name) >= 3); alter table projects add check (length(name) >= 3);
   alter table tasks add check (length(title) >= 3); alter table users add check (email like '%_@_%._%')"
 safe "a dropped column that PUBLIC could read" "alter table users add column old text; grant select (old) on users to public; alter table users drop column old"
+safe "a trigger that keeps finished tasks from being deleted" "create function keep_done() returns trigger language plpgsql as 'begin if old.done then raise exception ''finished''; end if; return old; end';
+  create trigger keep_done before delete on tasks for each row execute function keep_done()"
 safe "unique project names" "alter table projects add unique (tenant_id, name)"
 safe "unique task titles" "alter table tasks add unique (project_id, title)"
 safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"

@@ -231,7 +231,7 @@ select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set owner_id 
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001' where title = 'Alice 2'$$, '42501', 'a row cannot be moved to another tenant');
 select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 0, 'member cannot delete a colleague task (0 rows)');
 select t.as_changes(:ALICE, :A, 'member', $$delete from tasks where title = 'Alice 2'$$, 1, 'member can delete their own task');
-select t.as_changes(:ADMINA, :A, 'admin', $$update tasks set done = true where title = 'Adam 1'$$, 1, 'tenant admin can update any task of the tenant');
+select t.as_changes(:ADMINA, :A, 'admin', $$update tasks set done = true where title = 'by admin'$$, 1, 'tenant admin can update any task of the tenant');
 select t.as_changes(:ADMINA, :A, 'admin', $$delete from tasks where owner_id = 'a2000000-0000-0000-0000-000000000002'$$, 1, 'tenant admin can delete any task of the tenant');
 select t.as_changes(:ALICE, :A, 'member', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, 1, 'member can insert their own project');
 select t.as_error(:ALICE, :A, 'member', 'app_user', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'for adam')$$, '42501', 'member cannot create a project owned by someone else');
