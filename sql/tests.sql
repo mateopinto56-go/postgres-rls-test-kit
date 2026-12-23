@@ -90,7 +90,9 @@ begin
         execute place into after;  -- a changed row moves to another ctid, a deleted one is gone
         select array_agg(split_part(b, ' ', 1)::uuid) into ids from unnest(before) b where b <> all (coalesce(after, '{}'));
       end if;
-      got := n;
+      -- a query that starts with WITH, a comment or a parenthesis ran as a write, so nobody looked at whose rows it returns
+      got := case when n > 0 and ids is null and after is not distinct from before
+        then format('%s row(s) and no change in %s: a query has to start with the word SELECT', n, tbl) else n::text end;
       raise exception using errcode = 'UNDO0';
     exception
       when sqlstate 'UNDO0' then null;
