@@ -262,14 +262,12 @@ end $$;
 do $$
 declare bad text;
 begin
-  select string_agg(table_name, ' ' order by table_name) into bad from (
-    select table_name from information_schema.role_table_grants where table_schema = 'public' and grantee = 'PUBLIC'
-    union  -- column grants such as GRANT SELECT (email) do not appear in the table view
-    select table_name from information_schema.column_privileges where table_schema = 'public' and grantee = 'PUBLIC'
-    union  -- information_schema leaves materialized views out, and RLS does not apply to them (grantee 0 is PUBLIC)
-    select c.relname from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'm' and (
+  -- read from the catalog: information_schema shows a grant only to the roles involved in it, and leaves materialized views out.
+  -- Grantee 0 is PUBLIC. A grant on one column, such as GRANT SELECT (email), is kept with the column.
+  select string_agg(c.relname, ' ' order by c.relname) into bad from pg_class c
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and (
       exists (select from aclexplode(c.relacl) a where a.grantee = 0) or
-      exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and a.grantee = 0))) g;
+      exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and a.grantee = 0));
   if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
   raise notice 'ok   no grants to PUBLIC on public tables, views and materialized views';
 end $$;

@@ -69,6 +69,11 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
     echo "FAIL: the tests ask for more than BYPASSRLS and the two API roles"; tail -3 "$WORK/outsider.out"; exit 1
   fi
   echo "the tests run without a superuser"
+  if run_tests "$OUTSIDER" -c "begin" -c "grant delete on tenants to public" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: without a superuser, the tests did not notice DELETE granted to PUBLIC"; exit 1
+  fi
+  grep '^FAIL lint: privileges granted to PUBLIC on: tenants' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
+  echo "a grant to PUBLIC is noticed without a superuser"
 fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
