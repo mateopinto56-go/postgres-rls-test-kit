@@ -227,9 +227,11 @@ for table in tenants users projects tasks; do
   for role in app_user app_anon; do killed "TRUNCATE on $table granted to $role" "grant truncate on $table to $role"; done
 done
 killed "tasks owned by app_user" "alter table tasks owner to app_user"
-for table in tenants users projects tasks; do
+# The policies of the example are kept to app_user here: they would let the anonymous role in with claims too, which is easier to notice.
+for policy in tenants_read users_read projects_rw tasks_rw; do
+  table=${policy%_*}
   for op in select update delete; do
-    killed "$op on $table opened to anonymous requests without claims" "grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op to app_anon using (app.uid() is null)"
+    killed "$op on $table opened to anonymous requests without claims" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op to app_anon using (app.uid() is null)"
   done
 done
 killed "update (id) on tasks opened to anonymous, and a trigger that stops only the owner" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id and old.owner_id = app.uid() then raise exception ''id cannot change''; end if; return new; end';
