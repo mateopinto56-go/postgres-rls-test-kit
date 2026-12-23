@@ -233,9 +233,12 @@ done
 for table in projects tasks; do
   killed "tenant admins lose insert on $table" "create policy lost on $table as restrictive for insert to app_user with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
 done
+for table in projects tasks; do
+  killed "tenant admins lose update on $table through WITH CHECK" "create policy lost on $table as restrictive for update to app_user using (true) with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
+done
 for table in tenants users; do killed "tenant admins lose select on $table" "create policy lost on $table as restrictive for select to app_user using (not app.is_admin())"; done
 killed "update (done) on tasks not granted" "revoke update on tasks from app_user; grant update (title) on tasks to app_user" "permission denied for table tasks"
 killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
-[ "$VARIANTS" -eq 33 ] || { echo "FAIL: $VARIANTS variants ran, expected 33"; exit 1; }
+[ "$VARIANTS" -eq 35 ] || { echo "FAIL: $VARIANTS variants ran, expected 35"; exit 1; }
 echo "variants rejected: rows swapped or access lost, $VARIANTS"
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"
