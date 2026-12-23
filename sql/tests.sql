@@ -267,7 +267,7 @@ begin
   select string_agg(c.relname, ' ' order by c.relname) into bad from pg_class c
     where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f') and (
       exists (select from aclexplode(c.relacl) a where a.grantee = 0) or
-      exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and a.grantee = 0));
+      exists (select from pg_attribute t, aclexplode(t.attacl) a where t.attrelid = c.oid and not t.attisdropped and a.grantee = 0));
   if bad is not null then raise exception 'FAIL lint: privileges granted to PUBLIC on: %', bad; end if;
   raise notice 'ok   no grants to PUBLIC on public tables, views and materialized views';
 end $$;
