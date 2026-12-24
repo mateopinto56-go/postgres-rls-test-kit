@@ -20,7 +20,7 @@
 <text class="l s" x="20" y="392" style="animation-delay:3.10s" textLength="320" lengthAdjust="spacingAndGlyphs">variants rejected: update on tasks, 12</text>
 <text class="l s" x="20" y="413" style="animation-delay:3.22s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: delete on tasks, 7</text>
 <text class="l s" x="20" y="434" style="animation-delay:3.34s" textLength="278" lengthAdjust="spacingAndGlyphs">variants rejected: one column, 45</text>
-<text class="l s" x="20" y="455" style="animation-delay:3.46s" textLength="438" lengthAdjust="spacingAndGlyphs">variants rejected: one column, TRUNCATE or owner, 67</text>
+<text class="l s" x="20" y="455" style="animation-delay:3.46s" textLength="438" lengthAdjust="spacingAndGlyphs">variants rejected: one column, TRUNCATE or owner, 79</text>
 <text class="l s" x="20" y="476" style="animation-delay:3.58s" textLength="422" lengthAdjust="spacingAndGlyphs">variants rejected: rows swapped or access lost, 35</text>
 <text class="l s" x="20" y="497" style="animation-delay:3.70s" textLength="666" lengthAdjust="spacingAndGlyphs">ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)</text>
 </svg>

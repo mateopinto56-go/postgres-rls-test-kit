@@ -21,7 +21,7 @@ Fixes a hole in `sql/tests.sql` that is present in v0.1.2: the tests could pass 
 - The tests check which rows each identity reaches, not only how many.
 - A new check reports `TRUNCATE` for an API role, or a table owned by one.
 - The check for grants to `PUBLIC` now covers materialized views, and no longer needs a superuser to see every grant.
-- The tests also fail if members cannot change or delete their own projects, or the admin of a tenant those of the tenant. They also fail if that admin cannot update a task, or create a project for a member. If your design does not allow that, adapt those checks.
+- The tests also fail if members cannot change or delete their own projects, or the admin of a tenant those of the tenant. They also fail if that admin cannot update a task, or create a project for a member, or read the projects, the users and the row of the tenant. If your design does not allow that, adapt those checks.
 - `tests/run.sh` finds `initdb` where Debian, Ubuntu and Homebrew put it when it is not on the PATH. If it is nowhere, it says what to install and exits with 2.
 - `tests/run.sh` also works when PostgreSQL answers in another language, if it connects as a superuser. v0.1.2 looked for a message in English and stopped with 1.
 

@@ -33,7 +33,7 @@ Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role 
 
 It tests the policies and grants you write; it cannot find a policy you forgot to think about. The RLS lint covers ordinary and partitioned tables in `public`; views and foreign tables are not linted. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers. Functions that `PUBLIC` may execute are not reported: PostgreSQL grants that on every new function, so a normal schema would always fail. The dangerous ones are `SECURITY DEFINER`, which skip RLS when their owner does; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lists the ones in `public`.
 
-The checks work on the example data. They do not notice: a foreign key with `ON DELETE CASCADE`, which deletes rows RLS would protect; an API role that belongs to a role with `BYPASSRLS`; or a policy that depends on a value the example does not have, such as `using (done)` or another `app_role`. A view or materialized view granted to an API role, instead of to `PUBLIC`, is not reported either.
+The checks work on the example data. They do not notice: a foreign key with `ON DELETE CASCADE`, which deletes rows RLS would protect; an API role that belongs to a role with `BYPASSRLS`; or a policy that depends on a value the example does not have, such as `using (done)` or another `app_role`. They also do not try a request whose claims have a role and no user, as PostgREST sends for an anonymous one. A view or materialized view granted to an API role, instead of to `PUBLIC`, is not reported either.
 
 ## License
 
