@@ -15,8 +15,7 @@ When you add your own tables, test `UPDATE` and `DELETE` without a `WHERE`, as `
 ## Install and run
 
 ```sh
-git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit
-bash tests/run.sh
+git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh
 ```
 
 CI runs the tests against PostgreSQL 16, and once against the version that comes with GitHub's Ubuntu image (`.github/workflows/ci.yml`).
