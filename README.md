@@ -24,6 +24,10 @@ Needs PostgreSQL (`psql`, `initdb` and `pg_ctl`, on the PATH or where Debian, Ub
 
 Run only the tests against your own schema: load it into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), adapt the arrange section of `sql/tests.sql` and the rows each identity may reach (`t.allowed`), then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
 
+## The problem it is for
+
+[CVE-2025-48757](https://nvd.nist.gov/vuln/detail/CVE-2025-48757) describes sites generated with Lovable whose tables could be read or written without logging in, because their row level security was not enough. The supplier disputes it: it says each customer is responsible for protecting the data of their application. Whoever is responsible, the mistake is one that a test can find. `tests/run.sh` breaks the example in that way on purpose (a table without RLS, a policy that lets anonymous requests read) and checks that the tests fail each time.
+
 ## Using it with Supabase
 
 Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. Supabase projects can grant every privilege on new `public` tables to `anon` and `authenticated` ([default privileges](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), and then the check that `users` cannot be modified fails. In `sql/schema.sql`, after the `create table` statements and before the `grant` ones, add `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. We have not run these steps on a Supabase project.
