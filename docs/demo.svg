@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 524" width="780" height="524" role="img" aria-label="postgres-rls-test-kit: break a policy, and the tests must notice">
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}.o{fill:#f0f6fc;font-weight:600}.s{fill:#b6c2cf}.e{fill:#ffb4a8}@media (prefers-reduced-motion:no-preference){.l{opacity:0;animation:v .01s forwards}@keyframes v{to{opacity:1}}}</style>
+<rect width="780" height="524" rx="8" fill="#0d1117"/><text x="390.0" y="25" text-anchor="middle" fill="#8b98a5" style="font-size:13px">postgres-rls-test-kit: break a policy, and the tests must notice</text>
+<text class="l o" x="20" y="56" style="animation-delay:0.40s" textLength="371" lengthAdjust="spacingAndGlyphs">$ bash tests/run.sh | grep -E &#x27;rejected|ALL&#x27;</text>
+<text class="l s" x="20" y="77" style="animation-delay:1.30s" textLength="169" lengthAdjust="spacingAndGlyphs">ALL RLS TESTS PASSED</text>
+<text class="l s" x="20" y="98" style="animation-delay:1.42s" textLength="329" lengthAdjust="spacingAndGlyphs">variants rejected: select on tenants, 5</text>
+<text class="l s" x="20" y="119" style="animation-delay:1.54s" textLength="329" lengthAdjust="spacingAndGlyphs">variants rejected: insert on tenants, 5</text>
+<text class="l s" x="20" y="140" style="animation-delay:1.66s" textLength="329" lengthAdjust="spacingAndGlyphs">variants rejected: update on tenants, 6</text>
+<text class="l s" x="20" y="161" style="animation-delay:1.78s" textLength="329" lengthAdjust="spacingAndGlyphs">variants rejected: delete on tenants, 6</text>
+<text class="l s" x="20" y="182" style="animation-delay:1.90s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: select on users, 5</text>
+<text class="l s" x="20" y="203" style="animation-delay:2.02s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: insert on users, 6</text>
+<text class="l s" x="20" y="224" style="animation-delay:2.14s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: update on users, 6</text>
+<text class="l s" x="20" y="245" style="animation-delay:2.26s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: delete on users, 6</text>
+<text class="l s" x="20" y="266" style="animation-delay:2.38s" textLength="337" lengthAdjust="spacingAndGlyphs">variants rejected: select on projects, 7</text>
+<text class="l s" x="20" y="287" style="animation-delay:2.50s" textLength="337" lengthAdjust="spacingAndGlyphs">variants rejected: insert on projects, 7</text>
+<text class="l s" x="20" y="308" style="animation-delay:2.62s" textLength="346" lengthAdjust="spacingAndGlyphs">variants rejected: update on projects, 12</text>
+<text class="l s" x="20" y="329" style="animation-delay:2.74s" textLength="337" lengthAdjust="spacingAndGlyphs">variants rejected: delete on projects, 7</text>
+<text class="l s" x="20" y="350" style="animation-delay:2.86s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: select on tasks, 7</text>
+<text class="l s" x="20" y="371" style="animation-delay:2.98s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: insert on tasks, 7</text>
+<text class="l s" x="20" y="392" style="animation-delay:3.10s" textLength="320" lengthAdjust="spacingAndGlyphs">variants rejected: update on tasks, 12</text>
+<text class="l s" x="20" y="413" style="animation-delay:3.22s" textLength="312" lengthAdjust="spacingAndGlyphs">variants rejected: delete on tasks, 7</text>
+<text class="l s" x="20" y="434" style="animation-delay:3.34s" textLength="278" lengthAdjust="spacingAndGlyphs">variants rejected: one column, 45</text>
+<text class="l s" x="20" y="455" style="animation-delay:3.46s" textLength="438" lengthAdjust="spacingAndGlyphs">variants rejected: one column, TRUNCATE or owner, 67</text>
+<text class="l s" x="20" y="476" style="animation-delay:3.58s" textLength="422" lengthAdjust="spacingAndGlyphs">variants rejected: rows swapped or access lost, 35</text>
+<text class="l s" x="20" y="497" style="animation-delay:3.70s" textLength="666" lengthAdjust="spacingAndGlyphs">ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)</text>
+</svg>

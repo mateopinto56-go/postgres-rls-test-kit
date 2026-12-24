@@ -24,6 +24,15 @@ trap cleanup EXIT
 if [ -z "${PGHOST:-}" ]; then
   # libpq prefers these two to PGHOST: inherited, they would send the whole run to another server.
   unset PGSERVICE PGHOSTADDR
+  # Debian, Ubuntu and Homebrew's versioned packages leave initdb outside the PATH: use the one there.
+  if ! command -v initdb >/dev/null; then
+    PGBIN=$(ls -d /usr/lib/postgresql/*/bin/initdb /opt/homebrew/opt/postgresql@*/bin/initdb /usr/local/opt/postgresql@*/bin/initdb 2>/dev/null | sort -V | tail -1 || true)
+    if [ -z "$PGBIN" ]; then
+      echo "tests/run.sh: initdb not found. Install PostgreSQL (Debian/Ubuntu: apt install postgresql; macOS: brew install postgresql@16), or set PGHOST to use a server you already have." >&2
+      exit 2
+    fi
+    export PATH="$PATH:${PGBIN%/initdb}"
+  fi
   CLUSTER="$WORK"
   # PostgreSQL refuses a Unix socket path longer than about 100 bytes, so a long TMPDIR gets its socket folder in /tmp.
   if [ ${#WORK} -gt 80 ]; then SOCK=$(mktemp -d /tmp/rlskit-sock.XXXXXX); fi
@@ -34,6 +43,10 @@ if [ -z "${PGHOST:-}" ]; then
 fi
 
 PSQL="psql -X -q -v ON_ERROR_STOP=1"
+# Some checks below read PostgreSQL's own messages, so ask for them in English. Only a superuser may.
+if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = current_user')" = t ]; then
+  export PGOPTIONS="${PGOPTIONS:-} -c lc_messages=C"
+fi
 DB_MAIN="rls_kit_$$"
 
 # Fails if the database already exists: it belongs to someone else.
@@ -69,6 +82,11 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
     echo "FAIL: the tests ask for more than BYPASSRLS and the two API roles"; tail -3 "$WORK/outsider.out"; exit 1
   fi
   echo "the tests run without a superuser"
+  if run_tests "$OUTSIDER" -c "begin" -c "grant delete on tenants to public" -c "set session authorization $OUTSIDER" >"$WORK/outsider.out"; then
+    echo "FAIL: without a superuser, the tests did not notice DELETE granted to PUBLIC"; exit 1
+  fi
+  grep '^FAIL lint: privileges granted to PUBLIC on: tenants' "$WORK/outsider.out" >/dev/null || { cat "$WORK/outsider.out"; exit 1; }
+  echo "a grant to PUBLIC is noticed without a superuser"
 fi
 
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
@@ -127,14 +145,22 @@ safe() {  # name, SQL
 safe "policies for app_user only, and SELECT granted to app_anon" "alter policy tenants_read on tenants to app_user; alter policy users_read on users to app_user;
   alter policy projects_rw on projects to app_user; alter policy tasks_rw on tasks to app_user; grant select on tenants, users, projects, tasks to app_anon"
 safe "DELETE granted on users without a policy" "grant delete on users to app_user"
-safe "app_user may change only the title of its tasks" "revoke update on tasks from app_user; grant update (title) on tasks to app_user"
-safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title) on tasks to app_user;
+safe "app_user may change only the title and done of its tasks" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user"
+safe "app_user may change only the done of its tasks" "revoke update on tasks from app_user; grant update (done) on tasks to app_user"
+safe "the same, with a WITH CHECK that leaves the rest to the column grant" "revoke update on tasks from app_user; grant update (title, done) on tasks to app_user;
   create policy own on tasks for update to app_user using (tenant_id = app.tid() and owner_id = app.uid()) with check (true)"
 safe "app_user may read only two columns of users" "revoke select on users from app_user; grant select (id, tenant_id) on users to app_user"
 safe "column grants that no policy opens" "alter policy users_read on users to app_user; alter policy tasks_rw on tasks to app_user;
   grant select (email) on users to app_anon; grant update (title) on tasks to app_anon; grant update (name) on tenants to app_user"
 safe "length and format checks on the text columns" "alter table tenants add check (length(name) >= 3); alter table projects add check (length(name) >= 3);
   alter table tasks add check (length(title) >= 3); alter table users add check (email like '%_@_%._%')"
+safe "a dropped column that PUBLIC could read" "alter table users add column old text; grant select (old) on users to public; alter table users drop column old"
+safe "a trigger that keeps finished tasks from being deleted" "create function keep_done() returns trigger language plpgsql as 'begin if old.done then raise exception ''finished''; end if; return old; end';
+  create trigger keep_done before delete on tasks for each row execute function keep_done()"
+safe "an id that a trigger keeps from changing" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id then raise exception ''id cannot change''; end if; return new; end';
+  create trigger keep_id before update on projects for each row execute function keep_id(); create trigger keep_id before update on tasks for each row execute function keep_id()"
+safe "unique project names" "alter table projects add unique (tenant_id, name)"
+safe "unique task titles" "alter table tasks add unique (project_id, title)"
 safe "TRUNCATE granted to a role that is not an API role" "create role rls_kit_jobs_$$; grant truncate on tasks to rls_kit_jobs_$$"
 
 # One extra policy at a time that opens a single operation on a single table to rows of somebody else: 111 variants in all.
@@ -201,7 +227,16 @@ for table in tenants users projects tasks; do
   for role in app_user app_anon; do killed "TRUNCATE on $table granted to $role" "grant truncate on $table to $role"; done
 done
 killed "tasks owned by app_user" "alter table tasks owner to app_user"
-[ "$VARIANTS" -eq 54 ] || { echo "FAIL: $VARIANTS variants ran, expected 54"; exit 1; }
+# The policies of the example are kept to app_user here: they would let the anonymous role in with claims too, which is easier to notice.
+for policy in tenants_read users_read projects_rw tasks_rw; do
+  table=${policy%_*}
+  for op in select update delete; do
+    killed "$op on $table opened to anonymous requests without claims" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op to app_anon using (app.uid() is null)"
+  done
+done
+killed "update (id) on tasks opened to anonymous, and a trigger that stops only the owner" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id and old.owner_id = app.uid() then raise exception ''id cannot change''; end if; return new; end';
+  create trigger keep_id before update on tasks for each row execute function keep_id(); grant usage on schema app to app_anon; grant update (id) on tasks to app_anon; create policy extra on tasks for update to app_anon using (true) with check (true)"
+[ "$VARIANTS" -eq 67 ] || { echo "FAIL: $VARIANTS variants ran, expected 67"; exit 1; }
 echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
 echo "== rows swapped, or legitimate access lost: tests must fail"
 VARIANTS=0
@@ -231,8 +266,32 @@ done
 for table in projects tasks; do
   killed "tenant admins lose insert on $table" "create policy lost on $table as restrictive for insert to app_user with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
 done
+for table in projects tasks; do
+  killed "tenant admins lose update on $table through WITH CHECK" "create policy lost on $table as restrictive for update to app_user using (true) with check (not app.is_admin() or owner_id = app.uid())" "new row violates row-level security"
+done
 for table in tenants users; do killed "tenant admins lose select on $table" "create policy lost on $table as restrictive for select to app_user using (not app.is_admin())"; done
+killed "update (done) on tasks not granted" "revoke update on tasks from app_user; grant update (title) on tasks to app_user" "permission denied for table tasks"
 killed "tasks owned by app_user, which gave up its own TRUNCATE" "alter table tasks owner to app_user; revoke truncate on tasks from app_user"
-[ "$VARIANTS" -eq 32 ] || { echo "FAIL: $VARIANTS variants ran, expected 32"; exit 1; }
+[ "$VARIANTS" -eq 35 ] || { echo "FAIL: $VARIANTS variants ran, expected 35"; exit 1; }
 echo "variants rejected: rows swapped or access lost, $VARIANTS"
+# A copy of the tests changed the way somebody adapting them would. It must still report the problem.
+adapted() {  # name, text in sql/tests.sql, its replacement, SQL to run first, the failure it must report
+  python3 -I - "$WORK/adapted.sql" "$2" "$3" <<'PY'
+import sys
+s = open("sql/tests.sql").read()
+if s.count(sys.argv[2]) != 1: sys.exit("text to adapt not found once: " + sys.argv[2])
+open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3]))
+PY
+  if $PSQL -d "$DB_MAIN" -c "begin" -c "$4" -f "$WORK/adapted.sql" >"$WORK/out" 2>&1; then echo "MUTANT SURVIVED: $1 (the tests did not notice)"; exit 1; fi
+  grep "FAIL.*$5" "$WORK/out" >/dev/null || { cat "$WORK/out"; exit 1; }
+  echo "adapted tests still fail: $1"
+}
+adapted "another identity with no expected value" "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon')," \
+  "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'), (7, 'member of tenant B', :BOB, :B, 'member', 'app_user')," "select 1" "as member of tenant B: expected"
+SWAPPED="create policy lost on tenants as restrictive for select to app_user using ((id = app.tid()) is not true); create policy gained on tenants for select to app_user using (id <> app.tid())"
+adapted "SELECT in capitals, and a tenant swapped for another" '$$select id from tenants$$' '$$SELECT id FROM tenants$$' \
+  "$SWAPPED" "belongs to somebody else"
+for q in 'with x as (select id from tenants) select id from x' '/* mine */ select id from tenants' '(select id from tenants)' 'table tenants'; do
+  adapted "$q, and a tenant swapped for another" '$$select id from tenants$$' "\$\$$q\$\$" "$SWAPPED" "start with the word SELECT"
+done
 echo "ALL CHECKS PASSED (tests pass on the example, and fail on every broken variant)"

@@ -1,5 +1,8 @@
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -23,3 +26,17 @@ jobs:
       - run: bash tests/tmpdir.sh
       - run: bash tests/leftover.sh
       - run: bash tests/ownership.sh
+      - run: bash tests/language.sh
+      - run: env -u PGHOST bash tests/run.sh # no server given, and initdb outside the PATH: a first run on Ubuntu
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: brew install postgresql@16
+      - run: bash tests/run.sh # finds initdb by itself
+      - run: echo "$(brew --prefix postgresql@16)/bin" >> "$GITHUB_PATH"
+      - run: bash tests/tmpdir.sh
+      - run: bash tests/leftover.sh
+      - run: bash tests/ownership.sh
+      - run: bash tests/language.sh
