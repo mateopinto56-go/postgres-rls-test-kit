@@ -8,11 +8,18 @@ begin;
 
 create schema t;
 
+-- set_claims(user, tenant, app_role): the claims of the next statement. With all three null the setting is empty, as in a request
+-- without a token. A policy that tests the setting itself, and not a claim, is only noticed that way.
+create function t.set_claims(uid uuid, tid uuid, arole text) returns void language sql as $$
+  select set_config('request.jwt.claims', case when coalesce(uid::text, tid::text, arole) is null then ''
+    else json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text end, true)
+$$;
+
 -- as_count(user, tenant, app_role, db_role, query, expected_rows, label)
 create function t.as_count(uid uuid, tid uuid, arole text, dbrole text, q text, expected bigint, label text) returns void language plpgsql as $$
 declare n bigint;
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  perform t.set_claims(uid, tid, arole);
   execute format('set local role %I', dbrole);
   execute format('select count(*) from (%s) s', q) into n;
   reset role;
@@ -24,7 +31,7 @@ end $$;
 create function t.as_changes(uid uuid, tid uuid, arole text, q text, expected bigint, label text) returns void language plpgsql as $$
 declare n bigint;
 begin
-  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  perform t.set_claims(uid, tid, arole);
   set local role app_user;
   execute q;
   get diagnostics n = row_count;
@@ -38,7 +45,7 @@ create function t.as_error(uid uuid, tid uuid, arole text, dbrole text, q text, 
 declare got text := 'none';
 begin
   -- outside the handler: not being allowed to SET ROLE must abort, not count as the expected denial
-  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  perform t.set_claims(uid, tid, arole);
   execute format('set local role %I', dbrole);
   begin
     execute q;
@@ -54,7 +61,7 @@ create function t.as_no_access(uid uuid, tid uuid, arole text, dbrole text, q te
 declare n bigint := 0;
 begin
   -- outside the handler: not being allowed to SET ROLE must abort, not count as "no access"
-  perform set_config('request.jwt.claims', json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text, true);
+  perform t.set_claims(uid, tid, arole);
   execute format('set local role %I', dbrole);
   begin
     execute format('select count(*) from (%s) s', q) into n;
@@ -70,8 +77,8 @@ end $$;
 -- must be one that t.allowed gives to that identity: losing one row and gaining one of somebody else adds up the same. A SELECT must
 -- return the column id. Being denied is accepted for any value, since a grant may cover only some columns: 1, 2 and 5 check that the
 -- grants are there. refusal is one more SQLSTATE to take as denied. Only the changes of id use it, with P0001: a trigger that keeps
--- id from changing raises it. Anywhere else, and
--- for an identity that must be denied, a trigger that stops at one row could hide that the others are open.
+-- id from changing raises it. Anywhere else, and for an identity that must be denied, a trigger that stops at one row could hide
+-- that the others are open.
 create table t.who (n int, who text, uid uuid, tid uuid, arole text, dbrole text);
 create table t.allowed (tbl text, n int, id uuid);
 create function t.as_everyone(tbl text, q text, expected text[], label text, refusal text default null) returns void language plpgsql as $$
@@ -79,7 +86,7 @@ declare w record; n bigint; got text; ids uuid[]; before text[]; after text[]; p
 begin
   execute place into before;
   for w in select * from t.who order by t.who.n loop
-    perform set_config('request.jwt.claims', json_build_object('sub', w.uid, 'tenant_id', w.tid, 'app_role', w.arole)::text, true);
+    perform t.set_claims(w.uid, w.tid, w.arole);
     execute format('set local role %I', w.dbrole);
     ids := null;
     begin
