@@ -15,8 +15,7 @@ When you add your own tables, test `UPDATE` and `DELETE` without a `WHERE`, as `
 ## Install and run
 
 ```sh
-git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit
-bash tests/run.sh
+git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh
 ```
 
 CI runs the tests against PostgreSQL 16, and once against the version that comes with GitHub's Ubuntu image (`.github/workflows/ci.yml`).
@@ -24,6 +23,10 @@ CI runs the tests against PostgreSQL 16, and once against the version that comes
 Needs PostgreSQL (`psql`, `initdb` and `pg_ctl`, on the PATH or where Debian, Ubuntu and Homebrew install them), plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container). On that server the script drops the databases it creates, but the roles `app_user` and `app_anon` stay: `sql/schema.sql` creates them if they do not exist, and roles belong to the whole server. Before you drop them, make sure nothing of yours uses them.
 
 Run only the tests against your own schema: load it into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), adapt the arrange section of `sql/tests.sql` and the rows each identity may reach (`t.allowed`), then `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
+
+## The problem it is for
+
+[CVE-2025-48757](https://nvd.nist.gov/vuln/detail/CVE-2025-48757) describes sites generated with Lovable whose tables could be read or written without logging in, because their row level security was not enough. The supplier disputes it: it says each customer is responsible for protecting the data of their application. Whoever is responsible, the mistake is one that a test can find. `tests/run.sh` breaks the example in that way on purpose (a table without RLS, a policy that lets anonymous requests read) and checks that the tests fail each time.
 
 ## Using it with Supabase
 

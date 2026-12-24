@@ -15,8 +15,7 @@ Cuando añadas tus tablas, prueba `UPDATE` y `DELETE` sin `WHERE`, como hace `as
 ## Instalación y ejecución
 
 ```sh
-git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit
-bash tests/run.sh
+git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh
 ```
 
 CI ejecuta las pruebas con PostgreSQL 16, y una vez con la versión que trae la imagen de Ubuntu de GitHub (`.github/workflows/ci.yml`).
@@ -24,6 +23,10 @@ CI ejecuta las pruebas con PostgreSQL 16, y una vez con la versión que trae la 
 Necesita PostgreSQL (`psql`, `initdb` y `pg_ctl`, en el PATH o donde los instalan Debian, Ubuntu y Homebrew), además de `python3` (`tests/run.sh` lo usa para generar las variantes rotas): sin `PGHOST` levanta un clúster local desechable en una carpeta temporal y lo elimina. Para usar un servidor existente, define las variables `PG*` estándar (ver `examples/pg-connection.example.conf`; CI usa un contenedor de servicio). En ese servidor el script borra las bases de datos que crea, pero los roles `app_user` y `app_anon` se quedan: `sql/schema.sql` los crea si no existen, y los roles son de todo el servidor. Antes de borrarlos, comprueba que nada tuyo los usa.
 
 Para ejecutar solo las pruebas contra tu propio esquema: cárgalo en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), adapta la sección de preparación de `sql/tests.sql` y las filas que puede alcanzar cada identidad (`t.allowed`), y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
+
+## El problema que resuelve
+
+[CVE-2025-48757](https://nvd.nist.gov/vuln/detail/CVE-2025-48757) describe webs generadas con Lovable cuyas tablas se podían leer o escribir sin iniciar sesión, porque su seguridad por filas no bastaba. El proveedor lo discute: dice que cada cliente responde de proteger los datos de su aplicación. Sea de quien sea la responsabilidad, es un error que una prueba puede encontrar. `tests/run.sh` rompe el ejemplo de esa forma a propósito (una tabla sin RLS, una política que deja leer a peticiones anónimas) y comprueba que las pruebas fallan cada vez.
 
 ## Uso con Supabase
 
