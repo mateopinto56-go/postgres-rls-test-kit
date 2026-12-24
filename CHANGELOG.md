@@ -2,6 +2,38 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## [v0.2.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.2.0) - 2026-12-24
+
+Fixes a hole in `sql/tests.sql` that is present in v0.1.2: the tests could pass on a schema that leaks. If you use them on your own schema, update and run them again. **You have to adapt the new file again: it has a new part to fill in, `t.allowed`.**
+
+**What was wrong.** The tests printed `ALL RLS TESTS PASSED` in these cases:
+
+- An extra policy opened only `DELETE` or only `UPDATE` to every row, for example `for delete using (true)`. A member could then delete the tasks of every tenant. The checks used a `WHERE`, so PostgreSQL also applied the `SELECT` policy, and that hid the open one.
+- `TRUNCATE` was granted to an API role. RLS does not apply to it.
+- A single column, such as `SELECT (email)`, was granted to an API role and a policy let it reach other people's rows.
+- A policy opened a table only to anonymous requests without claims. Reading `tasks` was the one thing tried that way.
+- A policy opened a table when the setting `request.jwt.claims` is empty. The requests without claims were run with a setting full of nulls, so such a policy stayed closed.
+- A materialized view was granted to `PUBLIC`. RLS does not apply to those either.
+
+**What changes**
+
+- Every operation now runs on every table without a `WHERE`, as six identities, and is undone. Two of them are the anonymous role, with claims and without. Without claims, the setting is now empty.
+- The tests check which rows each identity reaches, not only how many.
+- A new check reports `TRUNCATE` for an API role, or a table owned by one.
+- The check for grants to `PUBLIC` now covers materialized views, and no longer needs a superuser to see every grant.
+- The tests also fail if members cannot change or delete their own projects, or the admin of a tenant those of the tenant. They also fail if that admin cannot update a task, or create a project for a member. If your design does not allow that, adapt those checks.
+- `tests/run.sh` finds `initdb` where Debian, Ubuntu and Homebrew put it when it is not on the PATH. If it is nowhere, it says what to install and exits with 2.
+- `tests/run.sh` also works when PostgreSQL answers in another language, if it connects as a superuser. v0.1.2 looked for a message in English and stopped with 1.
+
+**What you need to do**
+
+- Use the new `sql/tests.sql` and adapt it to your schema again. It has a new part to fill in: `t.allowed`, the rows each identity may reach.
+- If you add your own `SELECT` to `t.as_everyone`, start it with the word `SELECT`: with anything else in front, such as `WITH` or a comment, it fails as soon as it returns a row, and says so.
+- If a function of yours turns `request.jwt.claims` into JSON, allow for an empty setting, as `app.claim()` does with `nullif(…, '')`. Without that, the tests stop with `invalid input syntax for type json`.
+- Run it on a copy of your database, not on a live one: the statements change and delete rows before they are undone, and they lock the tables.
+
+The gaps we know of are under "Limits" in the README.
+
 ## [v0.1.2](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.1.2) - 2026-12-22
 
 ### Fix: the test scripts could run on another server instead of their throwaway cluster
