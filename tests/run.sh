@@ -234,9 +234,15 @@ for policy in tenants_read users_read projects_rw tasks_rw; do
     killed "$op on $table opened to anonymous requests without claims" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op to app_anon using (app.uid() is null)"
   done
 done
+# Without claims the setting is empty, and a policy can look at the setting itself instead of a claim.
+for table in tenants users projects tasks; do
+  for op in select update delete; do
+    killed "$op on $table opened when the claims setting is empty" "grant $op on $table to app_user; create policy extra on $table for $op to app_user using (nullif(current_setting('request.jwt.claims', true), '') is null)"
+  done
+done
 killed "update (id) on tasks opened to anonymous, and a trigger that stops only the owner" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id and old.owner_id = app.uid() then raise exception ''id cannot change''; end if; return new; end';
   create trigger keep_id before update on tasks for each row execute function keep_id(); grant usage on schema app to app_anon; grant update (id) on tasks to app_anon; create policy extra on tasks for update to app_anon using (true) with check (true)"
-[ "$VARIANTS" -eq 67 ] || { echo "FAIL: $VARIANTS variants ran, expected 67"; exit 1; }
+[ "$VARIANTS" -eq 79 ] || { echo "FAIL: $VARIANTS variants ran, expected 79"; exit 1; }
 echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
 echo "== rows swapped, or legitimate access lost: tests must fail"
 VARIANTS=0
