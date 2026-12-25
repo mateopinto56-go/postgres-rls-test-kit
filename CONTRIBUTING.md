@@ -34,6 +34,5 @@ Issues labelled [good first issue](https://github.com/mateopinto56-go/postgres-r
 1. Create a branch from `main`.
 2. Keep each pull request to one change, and add or update a test when behaviour changes.
 3. Write a short description of what changed and why, and link the issue (`Closes #12`).
-4. Make sure the tests pass locally.
 
 Bug reports are welcome too. Please include the command you ran, what you expected and what happened.
