@@ -53,6 +53,26 @@ DB_MAIN="rls_kit_$$"
 fresh_db() { $PSQL -d postgres -c "create database \"$1\""; CREATED_DBS="$CREATED_DBS$1 "; }
 drop_db() { $PSQL -d postgres -c "drop database \"$1\"" >/dev/null; CREATED_DBS="${CREATED_DBS/"$1 "/}"; }
 
+# --demo: a wrong policy on the example, what Alice sees with it, and the check that notices.
+if [ "${1:-}" = --demo ]; then
+  fresh_db "$DB_MAIN"
+  $PSQL -d "$DB_MAIN" -f sql/schema.sql -c "create policy extra on tasks for select to app_user using (tenant_id is distinct from app.tid())"
+  echo "Alice is in tenant A. Bob is in tenant B."
+  echo "We add a wrong policy to the tasks table."
+  echo
+  echo "Alice asks for her tasks and gets:"
+  { echo "begin;"; sed -n "/^insert into tenants values/,/'Bob 1');/p" sql/tests.sql; cat <<'SQL'; } | $PSQL -d "$DB_MAIN" -At
+set local role app_user;
+select set_config('request.jwt.claims', '{"sub":"a1000000-0000-0000-0000-000000000001","tenant_id":"a0000000-0000-0000-0000-000000000001","app_role":"member"}', true) \g /dev/null
+select '  ' || title from tasks order by title;
+SQL
+  echo
+  echo "The tests notice:"
+  if $PSQL -d "$DB_MAIN" -f sql/tests.sql >"$WORK/out" 2>&1; then echo "FAIL: the tests did not notice"; exit 1; fi
+  grep -o 'FAIL.*' "$WORK/out"
+  exit 0
+fi
+
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
 $PSQL -d "$DB_MAIN" -f sql/schema.sql

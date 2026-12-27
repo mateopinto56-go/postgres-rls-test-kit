@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: bash tests/run.sh
+      - run: bash tests/run.sh --demo | grep 'expected 2 row(s), got 3' # the recording in the README
       - run: bash tests/tmpdir.sh
       - run: bash tests/leftover.sh
       - run: bash tests/ownership.sh
