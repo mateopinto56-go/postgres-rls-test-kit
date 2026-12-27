@@ -2,6 +2,10 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- New: `bash tests/run.sh --demo` adds a wrong policy to the example, shows the row that leaks and the check that notices.
+
 ## [v0.2.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.2.0) - 2026-12-24
 
 Fixes a hole in `sql/tests.sql` that is present in v0.1.2: the tests could pass on a schema that leaks. If you use them on your own schema, update and run them again. **You have to adapt the new file again: it has a new part to fill in, `t.allowed`.**
