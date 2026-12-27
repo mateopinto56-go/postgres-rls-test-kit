@@ -204,11 +204,9 @@ select t.as_everyone('projects', $$update projects set tenant_id = 'b0000000-000
 select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001', project_id = 'c1000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied}', 'update on tasks, taking them over');
 select t.as_everyone('tasks', $$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,3,0,0,denied,denied}', 'update on tasks, giving them to a colleague');
 select t.as_everyone('tasks', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001', project_id = 'c3000000-0000-0000-0000-000000000003'$$, '{denied,denied,0,0,denied,denied}', 'update on tasks, moving them to another tenant');
--- One column at a time, for grants such as UPDATE (title). The values are the member's own, so the count is the rows it reaches.
+-- The other columns, one at a time, for grants such as UPDATE (title). The values are the member's own, so the count is the rows it reaches.
 select t.as_everyone('tenants', $$update tenants set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied}', 'update on tenants, column id');
-select t.as_everyone('tenants', $$update tenants set name = 'New name'$$, '{denied,denied,denied,denied,denied,denied}', 'update on tenants, column name');
 select t.as_everyone('users', $$update users set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied}', 'update on users, column id');
-select t.as_everyone('users', $$update users set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{denied,denied,denied,denied,denied,denied}', 'update on users, column tenant_id');
 select t.as_everyone('users', $$update users set email = gen_random_uuid() || '@example.test'$$, '{denied,denied,denied,denied,denied,denied}', 'update on users, column email');
 select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied}', 'update on projects, column tenant_id');
 select t.as_everyone('projects', $$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied}', 'update on projects, column owner_id');
