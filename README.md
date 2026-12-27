@@ -16,8 +16,8 @@ It tests an example with invented data, not your database. To test your own tabl
 
 ## What is inside
 
-- `sql/schema.sql`: the example, with four tables (tenants, users, projects, tasks). Members see their own rows, admins see their tenant, and `app_anon` sees nothing. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
-- `sql/tests.sql`: 84 checks in one transaction that ends in `ROLLBACK`. Each check switches to a limited role, because superusers bypass RLS. Read, insert, update and delete are tried on all four tables as each kind of user, checking which rows are reached. It also fails on a `public` table without forced RLS or without a policy, on a table, view or column granted to `PUBLIC`, and on an API role that can `TRUNCATE`.
+- `sql/schema.sql`: the example, with four tables (tenants, users, projects, tasks). Members see their own projects and tasks, plus their tenant and all its users; admins see every row of their tenant; `app_anon` sees nothing. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
+- `sql/tests.sql`: 84 checks in one transaction that ends in `ROLLBACK`. 81 of them switch to a limited role, because superusers bypass RLS; the other three read the catalog. Read, insert, update and delete are tried on all four tables as each kind of user, checking which rows are reached. It also fails on a `public` table without forced RLS or without a policy, on a table, view or column granted to `PUBLIC`, and on an API role that can `TRUNCATE`.
 - `tests/run.sh`: runs the checks on the example, which must pass, and then breaks the example in 231 ways, such as letting the wrong person in. The checks must reject every one.
 
 ## Run all the tests
@@ -34,7 +34,7 @@ Needs PostgreSQL (`psql`, `initdb` and `pg_ctl`, on the PATH or where Debian, Ub
 
 ## Test your own schema
 
-Load your schema into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), rewrite in `sql/tests.sql` the data, the rows each identity may reach (`t.allowed`) and the 81 checks that name tables of the example, then run `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
+Load your schema into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), rewrite in `sql/tests.sql` the data, the rows each identity may reach (`t.allowed`) and the 81 checks that name tables of the example, plus the `delete from tasks;` between them, then run `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
 
 Test `UPDATE` and `DELETE` without a `WHERE`, as `as_everyone` does (it undoes each statement). With a `WHERE`, PostgreSQL applies the `SELECT` policy too, and a policy that opens only `DELETE` to every row looks safe.
 

@@ -16,8 +16,8 @@ Prueba un ejemplo con datos inventados, no tu base de datos. Para probar tus tab
 
 ## Qué trae
 
-- `sql/schema.sql`: el ejemplo, con cuatro tablas (tenants, users, projects, tasks). Cada miembro ve sus filas, el administrador ve las de su inquilino y `app_anon` no ve nada. La identidad sale de la configuración `request.jwt.claims` (la convención de PostgREST y Supabase).
-- `sql/tests.sql`: 84 comprobaciones en una transacción que termina en `ROLLBACK`. Cada una cambia a un rol limitado, porque los superusuarios se saltan RLS. Leer, crear, cambiar y borrar se prueban en las cuatro tablas con cada tipo de usuario, mirando qué filas se alcanzan. También falla si una tabla de `public` no tiene RLS forzado o no tiene política, si una tabla, vista o columna está concedida a `PUBLIC` y si un rol de la API puede hacer `TRUNCATE`.
+- `sql/schema.sql`: el ejemplo, con cuatro tablas (tenants, users, projects, tasks). Cada miembro ve sus proyectos y tareas, además de su inquilino y todos sus usuarios; el administrador ve todas las filas de su inquilino y `app_anon` no ve nada. La identidad sale de la configuración `request.jwt.claims` (la convención de PostgREST y Supabase).
+- `sql/tests.sql`: 84 comprobaciones en una transacción que termina en `ROLLBACK`. 81 cambian a un rol limitado, porque los superusuarios se saltan RLS; las otras tres leen el catálogo. Leer, crear, cambiar y borrar se prueban en las cuatro tablas con cada tipo de usuario, mirando qué filas se alcanzan. También falla si una tabla de `public` no tiene RLS forzado o no tiene política, si una tabla, vista o columna está concedida a `PUBLIC` y si un rol de la API puede hacer `TRUNCATE`.
 - `tests/run.sh`: ejecuta las comprobaciones sobre el ejemplo, que debe pasar, y después lo rompe de 231 maneras, como dejar entrar a quien no debe. Las comprobaciones deben rechazarlas todas.
 
 ## Ejecuta todas las pruebas
@@ -34,7 +34,7 @@ Necesita PostgreSQL (`psql`, `initdb` y `pg_ctl`, en el PATH o donde los instala
 
 ## Prueba tu propio esquema
 
-Carga tu esquema en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), reescribe en `sql/tests.sql` los datos, las filas que puede alcanzar cada identidad (`t.allowed`) y las 81 comprobaciones que nombran tablas del ejemplo, y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
+Carga tu esquema en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), reescribe en `sql/tests.sql` los datos, las filas que puede alcanzar cada identidad (`t.allowed`) y las 81 comprobaciones que nombran tablas del ejemplo, más el `delete from tasks;` que hay entre ellas, y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
 
 Prueba `UPDATE` y `DELETE` sin `WHERE`, como hace `as_everyone` (deshace cada sentencia). Con un `WHERE`, PostgreSQL aplica también la política de `SELECT`, y una política que abre solo `DELETE` a todas las filas parece segura.
 
