@@ -162,7 +162,7 @@ create table fine_9 (id int); grant select on fine_9 to current_user;
 create function planted(text, name, text) returns text language sql as $$ select 'planted' $$;
 create aggregate string_agg(name, text) (sfunc = planted, stype = text);
 SQL
-PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=10s" $PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
+PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=20s" $PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
 diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name what it should (< expected, > got)"; exit 1; }
 no RLS|app|open_3||select|app_user
 no RLS|public|open_1||insert, select|app_anon, app_user

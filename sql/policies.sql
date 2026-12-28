@@ -39,7 +39,7 @@ with conditions as (
              from regexp_matches(tree, '(?<!\\)(\{VAR [^{}]*:varlevelsup (\d+)|\{QUERY|\{|\})', 'g') with ordinality as x(m, i)
            ), query as materialized (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
-           select from node v where climbs = (select count(*) from query q where v.i between q.i and q.closes)) as reads_column,
+           select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
          cond ~* re or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m
            where pg_get_functiondef(m[1]::oid) ~* re) as reads_role
   from conditions c cross join (values ('\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''')) claim(re)
