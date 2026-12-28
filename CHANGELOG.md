@@ -2,9 +2,27 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## [v0.3.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.3.0) - 2026-12-28
 
-- New: `bash tests/run.sh --demo` adds a wrong policy to the example, shows the row that leaks and the check that notices.
+New: `sql/policies.sql`, a query to run on your own database before you write any test. It lists the tables without RLS that somebody else can reach, and the policies whose condition looks at no column of the row, such as `using (auth.role() = 'authenticated')`, which lets every user read the rows of every other. It only reads the catalog: it changes nothing and reads none of your rows.
+
+Nothing to change if you already use the tests.
+
+## [v0.2.1](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.2.1) - 2026-12-28
+
+Fixes a hole in `sql/tests.sql` that is present in every version before this one: the tests could pass on a schema that leaks. If you use them on your own schema, update and run them again.
+
+**What was wrong.** PostgREST and Supabase put the database role in the claims of every request. The tests did not, so they printed `ALL RLS TESTS PASSED` with policies that look at that role:
+
+- One that lets in anybody who has logged in, such as `using (auth.role() = 'authenticated')`. Every user could read the rows of every tenant.
+- One that lets in requests that have a role and no user, which is how an anonymous one arrives.
+
+**What to change in your copy.**
+
+- Copy `t.set_claims`, which now takes the role as a fourth argument, and the five functions that call it. If your roles have other names, change both mentions of `app_user` inside `t.as_changes`.
+- Add identity 7 to `t.who` (its `app_role` is `''`, not null) and a seventh value to each `t.as_everyone` check: `denied` if an anonymous request must reach nothing. If it may read some rows, add them to `t.allowed` too.
+
+Also new: `bash tests/run.sh --demo` adds a wrong policy to the example, shows the row that leaks and the check that notices.
 
 ## [v0.2.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.2.0) - 2026-12-24
 

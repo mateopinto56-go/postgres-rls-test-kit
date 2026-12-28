@@ -8,18 +8,20 @@ begin;
 
 create schema t;
 
--- set_claims(user, tenant, app_role): the claims of the next statement. With all three null the setting is empty, as in a request
--- without a token. A policy that tests the setting itself, and not a claim, is only noticed that way.
-create function t.set_claims(uid uuid, tid uuid, arole text) returns void language sql as $$
+-- set_claims(user, tenant, app_role, db_role): the claims of the next statement. With the first three null the setting is empty, as
+-- on a connection that sends no claims. A policy that tests the setting itself, and not a claim, is only noticed that way. Otherwise the
+-- claims carry the role, as PostgREST and Supabase send it: a policy such as auth.role() = 'authenticated' opens only with it.
+-- An empty app_role leaves that claim out: PostgREST sends an anonymous request with the role and nothing else.
+create function t.set_claims(uid uuid, tid uuid, arole text, dbrole text) returns void language sql as $$
   select set_config('request.jwt.claims', case when coalesce(uid::text, tid::text, arole) is null then ''
-    else json_build_object('sub', uid, 'tenant_id', tid, 'app_role', arole)::text end, true)
+    else json_strip_nulls(json_build_object('role', dbrole, 'sub', uid, 'tenant_id', tid, 'app_role', nullif(arole, '')))::text end, true)
 $$;
 
 -- as_count(user, tenant, app_role, db_role, query, expected_rows, label)
 create function t.as_count(uid uuid, tid uuid, arole text, dbrole text, q text, expected bigint, label text) returns void language plpgsql as $$
 declare n bigint;
 begin
-  perform t.set_claims(uid, tid, arole);
+  perform t.set_claims(uid, tid, arole, dbrole);
   execute format('set local role %I', dbrole);
   execute format('select count(*) from (%s) s', q) into n;
   reset role;
@@ -31,7 +33,7 @@ end $$;
 create function t.as_changes(uid uuid, tid uuid, arole text, q text, expected bigint, label text) returns void language plpgsql as $$
 declare n bigint;
 begin
-  perform t.set_claims(uid, tid, arole);
+  perform t.set_claims(uid, tid, arole, 'app_user');
   set local role app_user;
   execute q;
   get diagnostics n = row_count;
@@ -45,7 +47,7 @@ create function t.as_error(uid uuid, tid uuid, arole text, dbrole text, q text, 
 declare got text := 'none';
 begin
   -- outside the handler: not being allowed to SET ROLE must abort, not count as the expected denial
-  perform t.set_claims(uid, tid, arole);
+  perform t.set_claims(uid, tid, arole, dbrole);
   execute format('set local role %I', dbrole);
   begin
     execute q;
@@ -61,7 +63,7 @@ create function t.as_no_access(uid uuid, tid uuid, arole text, dbrole text, q te
 declare n bigint := 0;
 begin
   -- outside the handler: not being allowed to SET ROLE must abort, not count as "no access"
-  perform t.set_claims(uid, tid, arole);
+  perform t.set_claims(uid, tid, arole, dbrole);
   execute format('set local role %I', dbrole);
   begin
     execute format('select count(*) from (%s) s', q) into n;
@@ -86,7 +88,7 @@ declare w record; n bigint; got text; ids uuid[]; before text[]; after text[]; p
 begin
   execute place into before;
   for w in select * from t.who order by t.who.n loop
-    perform t.set_claims(w.uid, w.tid, w.arole);
+    perform t.set_claims(w.uid, w.tid, w.arole, w.dbrole);
     execute format('set local role %I', w.dbrole);
     ids := null;
     begin
@@ -174,58 +176,59 @@ insert into t.who values
   (3, 'the same member with a claim for tenant B', :ALICE, :B, 'member', 'app_user'),
   (4, 'no identity claims', null, null, null, 'app_user'),
   (5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'),
-  (6, 'the anonymous role with no identity claims', null, null, null, 'app_anon');
+  (6, 'the anonymous role with no identity claims', null, null, null, 'app_anon'),
+  (7, 'the anonymous role with claims that name no user', null, null, '', 'app_anon');
 -- The rows each identity may reach, written from the design and not read through the policies. The anonymous role has none.
 insert into t.allowed
   select 'tenants', w.n, x.id from t.who w join tenants x on x.id = w.tid where w.dbrole = 'app_user' union all
   select 'users', w.n, x.id from t.who w join users x on x.tenant_id = w.tid where w.dbrole = 'app_user' union all
   select 'projects', w.n, x.id from t.who w join projects x on x.tenant_id = w.tid and (x.owner_id = w.uid or w.arole = 'admin') where w.dbrole = 'app_user' union all
   select 'tasks', w.n, x.id from t.who w join tasks x on x.tenant_id = w.tid and (x.owner_id = w.uid or w.arole = 'admin') where w.dbrole = 'app_user';
-select t.as_everyone('tenants', $$select id from tenants$$, '{1,1,1,0,denied,denied}', 'select on tenants');
-select t.as_everyone('tenants', $$select null::uuid as id from tenants$$, '{1,1,1,0,denied,denied}', 'select on tenants, any column');
-select t.as_everyone('users', $$select id from users$$, '{3,3,1,0,denied,denied}', 'select on users');
-select t.as_everyone('users', $$select null::uuid as id from users$$, '{3,3,1,0,denied,denied}', 'select on users, any column');
-select t.as_everyone('projects', $$select id from projects$$, '{1,2,0,0,denied,denied}', 'select on projects');
-select t.as_everyone('projects', $$select null::uuid as id from projects$$, '{1,2,0,0,denied,denied}', 'select on projects, any column');
-select t.as_everyone('tasks', $$select id from tasks$$, '{2,3,0,0,denied,denied}', 'select on tasks');
-select t.as_everyone('tasks', $$select null::uuid as id from tasks$$, '{2,3,0,0,denied,denied}', 'select on tasks, any column');
-select t.as_everyone('tenants', $$insert into tenants values (gen_random_uuid(), 'New name')$$, '{denied,denied,denied,denied,denied,denied}', 'insert on tenants');
-select t.as_everyone('users', $$insert into users values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied,denied}', 'insert on users, own tenant');
-select t.as_everyone('users', $$insert into users values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied,denied}', 'insert on users, another tenant');
-select t.as_everyone('projects', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'New name')$$, '{denied,1,denied,denied,denied,denied}', 'insert on projects, for a colleague');
-select t.as_everyone('projects', $$insert into projects values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, '{denied,denied,1,denied,denied,denied}', 'insert on projects, in another tenant');
-select t.as_everyone('tasks', $$insert into tasks values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000002', 'New name')$$, '{denied,1,denied,denied,denied,denied}', 'insert on tasks, for a colleague');
-select t.as_everyone('tasks', $$insert into tasks values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, '{denied,denied,1,denied,denied,denied}', 'insert on tasks, in another tenant');
-select t.as_everyone('tenants', $$update tenants set name = 'New name'$$, '{denied,denied,denied,denied,denied,denied}', 'update on tenants');
-select t.as_everyone('users', $$update users set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{denied,denied,denied,denied,denied,denied}', 'update on users');
-select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied}', 'update on projects, taking them over');
-select t.as_everyone('projects', $$update projects set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,2,0,0,denied,denied}', 'update on projects, giving them to a colleague');
-select t.as_everyone('projects', $$update projects set tenant_id = 'b0000000-0000-0000-0000-000000000001'$$, '{denied,denied,0,0,denied,denied}', 'update on projects, moving them to another tenant');
-select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001', project_id = 'c1000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied}', 'update on tasks, taking them over');
-select t.as_everyone('tasks', $$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,3,0,0,denied,denied}', 'update on tasks, giving them to a colleague');
-select t.as_everyone('tasks', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001', project_id = 'c3000000-0000-0000-0000-000000000003'$$, '{denied,denied,0,0,denied,denied}', 'update on tasks, moving them to another tenant');
+select t.as_everyone('tenants', $$select id from tenants$$, '{1,1,1,0,denied,denied,denied}', 'select on tenants');
+select t.as_everyone('tenants', $$select null::uuid as id from tenants$$, '{1,1,1,0,denied,denied,denied}', 'select on tenants, any column');
+select t.as_everyone('users', $$select id from users$$, '{3,3,1,0,denied,denied,denied}', 'select on users');
+select t.as_everyone('users', $$select null::uuid as id from users$$, '{3,3,1,0,denied,denied,denied}', 'select on users, any column');
+select t.as_everyone('projects', $$select id from projects$$, '{1,2,0,0,denied,denied,denied}', 'select on projects');
+select t.as_everyone('projects', $$select null::uuid as id from projects$$, '{1,2,0,0,denied,denied,denied}', 'select on projects, any column');
+select t.as_everyone('tasks', $$select id from tasks$$, '{2,3,0,0,denied,denied,denied}', 'select on tasks');
+select t.as_everyone('tasks', $$select null::uuid as id from tasks$$, '{2,3,0,0,denied,denied,denied}', 'select on tasks, any column');
+select t.as_everyone('tenants', $$insert into tenants values (gen_random_uuid(), 'New name')$$, '{denied,denied,denied,denied,denied,denied,denied}', 'insert on tenants');
+select t.as_everyone('users', $$insert into users values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied,denied,denied}', 'insert on users, own tenant');
+select t.as_everyone('users', $$insert into users values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'new@example.test')$$, '{denied,denied,denied,denied,denied,denied,denied}', 'insert on users, another tenant');
+select t.as_everyone('projects', $$insert into projects values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'New name')$$, '{denied,1,denied,denied,denied,denied,denied}', 'insert on projects, for a colleague');
+select t.as_everyone('projects', $$insert into projects values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, '{denied,denied,1,denied,denied,denied,denied}', 'insert on projects, in another tenant');
+select t.as_everyone('tasks', $$insert into tasks values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c2000000-0000-0000-0000-000000000002', 'a2000000-0000-0000-0000-000000000002', 'New name')$$, '{denied,1,denied,denied,denied,denied,denied}', 'insert on tasks, for a colleague');
+select t.as_everyone('tasks', $$insert into tasks values (gen_random_uuid(), 'b0000000-0000-0000-0000-000000000001', 'c3000000-0000-0000-0000-000000000003', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, '{denied,denied,1,denied,denied,denied,denied}', 'insert on tasks, in another tenant');
+select t.as_everyone('tenants', $$update tenants set name = 'New name'$$, '{denied,denied,denied,denied,denied,denied,denied}', 'update on tenants');
+select t.as_everyone('users', $$update users set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{denied,denied,denied,denied,denied,denied,denied}', 'update on users');
+select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied,denied}', 'update on projects, taking them over');
+select t.as_everyone('projects', $$update projects set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,2,0,0,denied,denied,denied}', 'update on projects, giving them to a colleague');
+select t.as_everyone('projects', $$update projects set tenant_id = 'b0000000-0000-0000-0000-000000000001'$$, '{denied,denied,0,0,denied,denied,denied}', 'update on projects, moving them to another tenant');
+select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001', project_id = 'c1000000-0000-0000-0000-000000000001', owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, taking them over');
+select t.as_everyone('tasks', $$update tasks set owner_id = 'a2000000-0000-0000-0000-000000000002'$$, '{denied,3,0,0,denied,denied,denied}', 'update on tasks, giving them to a colleague');
+select t.as_everyone('tasks', $$update tasks set tenant_id = 'b0000000-0000-0000-0000-000000000001', project_id = 'c3000000-0000-0000-0000-000000000003'$$, '{denied,denied,0,0,denied,denied,denied}', 'update on tasks, moving them to another tenant');
 -- The other columns, one at a time, for grants such as UPDATE (title). The values are the member's own, so the count is the rows it reaches.
-select t.as_everyone('tenants', $$update tenants set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied}', 'update on tenants, column id');
-select t.as_everyone('users', $$update users set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied}', 'update on users, column id');
-select t.as_everyone('users', $$update users set email = gen_random_uuid() || '@example.test'$$, '{denied,denied,denied,denied,denied,denied}', 'update on users, column email');
-select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied}', 'update on projects, column tenant_id');
-select t.as_everyone('projects', $$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied}', 'update on projects, column owner_id');
-select t.as_everyone('projects', $$update projects set name = 'New ' || gen_random_uuid()$$, '{1,2,0,0,denied,denied}', 'update on projects, column name');
-select t.as_everyone('tasks', $$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied,denied}', 'update on tasks, column id', 'P0001');
-select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied}', 'update on tasks, column tenant_id');
-select t.as_everyone('tasks', $$update tasks set project_id = 'c1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied}', 'update on tasks, column project_id');
-select t.as_everyone('tasks', $$update tasks set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied}', 'update on tasks, column owner_id');
-select t.as_everyone('tasks', $$update tasks set title = 'New ' || gen_random_uuid()$$, '{2,3,0,0,denied,denied}', 'update on tasks, column title');
-select t.as_everyone('tasks', $$update tasks set done = true$$, '{2,3,0,0,denied,denied}', 'update on tasks, column done');
-select t.as_everyone('tenants', $$delete from tenants$$, '{denied,denied,denied,denied,denied,denied}', 'delete on tenants');
-select t.as_everyone('users', $$delete from users$$, '{denied,denied,denied,denied,denied,denied}', 'delete on users');
+select t.as_everyone('tenants', $$update tenants set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied,denied}', 'update on tenants, column id');
+select t.as_everyone('users', $$update users set id = gen_random_uuid()$$, '{denied,denied,denied,denied,denied,denied,denied}', 'update on users, column id');
+select t.as_everyone('users', $$update users set email = gen_random_uuid() || '@example.test'$$, '{denied,denied,denied,denied,denied,denied,denied}', 'update on users, column email');
+select t.as_everyone('projects', $$update projects set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied,denied}', 'update on projects, column tenant_id');
+select t.as_everyone('projects', $$update projects set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{1,2,0,0,denied,denied,denied}', 'update on projects, column owner_id');
+select t.as_everyone('projects', $$update projects set name = 'New ' || gen_random_uuid()$$, '{1,2,0,0,denied,denied,denied}', 'update on projects, column name');
+select t.as_everyone('tasks', $$update tasks set id = gen_random_uuid()$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column id', 'P0001');
+select t.as_everyone('tasks', $$update tasks set tenant_id = 'a0000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column tenant_id');
+select t.as_everyone('tasks', $$update tasks set project_id = 'c1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column project_id');
+select t.as_everyone('tasks', $$update tasks set owner_id = 'a1000000-0000-0000-0000-000000000001'$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column owner_id');
+select t.as_everyone('tasks', $$update tasks set title = 'New ' || gen_random_uuid()$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column title');
+select t.as_everyone('tasks', $$update tasks set done = true$$, '{2,3,0,0,denied,denied,denied}', 'update on tasks, column done');
+select t.as_everyone('tenants', $$delete from tenants$$, '{denied,denied,denied,denied,denied,denied,denied}', 'delete on tenants');
+select t.as_everyone('users', $$delete from users$$, '{denied,denied,denied,denied,denied,denied,denied}', 'delete on users');
 -- without their tasks, or the foreign key would stop these two before the rows could be counted
 savepoint with_tasks;
 delete from tasks;
-select t.as_everyone('projects', $$update projects set id = gen_random_uuid()$$, '{1,2,0,0,denied,denied}', 'update on projects, column id', 'P0001');
-select t.as_everyone('projects', $$delete from projects$$, '{1,2,0,0,denied,denied}', 'delete on projects');
+select t.as_everyone('projects', $$update projects set id = gen_random_uuid()$$, '{1,2,0,0,denied,denied,denied}', 'update on projects, column id', 'P0001');
+select t.as_everyone('projects', $$delete from projects$$, '{1,2,0,0,denied,denied,denied}', 'delete on projects');
 rollback to savepoint with_tasks;
-select t.as_everyone('tasks', $$delete from tasks$$, '{2,3,0,0,denied,denied}', 'delete on tasks');
+select t.as_everyone('tasks', $$delete from tasks$$, '{2,3,0,0,denied,denied,denied}', 'delete on tasks');
 
 -- 5. Writes: WITH CHECK and USING
 select t.as_changes(:ALICE, :A, 'member', $$insert into tasks (id, tenant_id, project_id, owner_id, title) values (gen_random_uuid(), 'a0000000-0000-0000-0000-000000000001', 'c1000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001', 'New name')$$, 1, 'member can insert their own task');

@@ -31,12 +31,17 @@ jobs:
       - run: env -u PGHOST bash tests/run.sh # no server given, and initdb outside the PATH: a first run on Ubuntu
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26-intel # twice in one day GitHub had no Apple silicon machine free and cancelled the job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: brew install postgresql@16
+      # Homebrew no longer builds PostgreSQL for Intel Macs, so unpack another build in the folder Homebrew used there.
+      - run: |
+          curl -fsSL -o "$RUNNER_TEMP/pg.tar.gz" https://github.com/theseus-rs/postgresql-binaries/releases/download/16.16.0/postgresql-16.16.0-x86_64-apple-darwin.tar.gz
+          echo "6bcc3f98c76fdb4b52bf4e59781308ea996058941566579a0961b3a25626b6bb  $RUNNER_TEMP/pg.tar.gz" | shasum -a 256 -c -
+          mkdir -p /usr/local/opt/postgresql@16
+          tar -xzf "$RUNNER_TEMP/pg.tar.gz" -C /usr/local/opt/postgresql@16 --strip-components 1
       - run: bash tests/run.sh # finds initdb by itself
-      - run: echo "$(brew --prefix postgresql@16)/bin" >> "$GITHUB_PATH"
+      - run: echo "/usr/local/opt/postgresql@16/bin" >> "$GITHUB_PATH"
       - run: bash tests/tmpdir.sh
       - run: bash tests/leftover.sh
       - run: bash tests/ownership.sh
