@@ -243,9 +243,17 @@ for table in tenants users projects tasks; do
     killed "$op on $table opened when the claims setting is empty" "grant $op on $table to app_user; create policy extra on $table for $op to app_user using (nullif(current_setting('request.jwt.claims', true), '') is null)"
   done
 done
+# A policy can look only at the role in the claims: anybody who has logged in, or the anonymous request, which names no user.
+for policy in tenants_read users_read projects_rw tasks_rw; do
+  table=${policy%_*}
+  for op in select update delete; do
+    killed "$op on $table opened to anybody logged in" "grant $op on $table to app_user; create policy extra on $table for $op using (app.claim('role') = 'app_user')"
+    killed "$op on $table opened to claims that name no user" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op using (app.claim('role') = 'app_anon' and app.uid() is null)"
+  done
+done
 killed "update (id) on tasks opened to anonymous, and a trigger that stops only the owner" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id and old.owner_id = app.uid() then raise exception ''id cannot change''; end if; return new; end';
   create trigger keep_id before update on tasks for each row execute function keep_id(); grant usage on schema app to app_anon; grant update (id) on tasks to app_anon; create policy extra on tasks for update to app_anon using (true) with check (true)"
-[ "$VARIANTS" -eq 79 ] || { echo "FAIL: $VARIANTS variants ran, expected 79"; exit 1; }
+[ "$VARIANTS" -eq 103 ] || { echo "FAIL: $VARIANTS variants ran, expected 103"; exit 1; }
 echo "variants rejected: one column, TRUNCATE or owner, $VARIANTS"
 echo "== rows swapped, or legitimate access lost: tests must fail"
 VARIANTS=0
@@ -296,7 +304,7 @@ PY
   echo "adapted tests still fail: $1"
 }
 adapted "another identity with no expected value" "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon')," \
-  "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'), (7, 'member of tenant B', :BOB, :B, 'member', 'app_user')," "select 1" "as member of tenant B: expected"
+  "(5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'), (8, 'member of tenant B', :BOB, :B, 'member', 'app_user')," "select 1" "as member of tenant B: expected"
 SWAPPED="create policy lost on tenants as restrictive for select to app_user using ((id = app.tid()) is not true); create policy gained on tenants for select to app_user using (id <> app.tid())"
 adapted "SELECT in capitals, and a tenant swapped for another" '$$select id from tenants$$' '$$SELECT id FROM tenants$$' \
   "$SWAPPED" "belongs to somebody else"
