@@ -1,6 +1,7 @@
 -- Lists the policies and tables where RLS may let in more people than you meant. Run it on your own database: it only reads
 -- the catalog, so it changes nothing and reads none of your rows.
 --   psql -X -q -d DB -f sql/policies.sql
+-- Run it alone: it ends with a commit, so with \i in the middle of a transaction of yours it would commit that too.
 -- A line here is something to read, not always a mistake: a table that is public on purpose is on the list too.
 --
 --   no RLS           row level security is off, and a role that is not the owner has a privilege on the table.
@@ -35,9 +36,10 @@ with conditions as (
   select c.*,
          exists (with node as (
              select i, m[1] as text, m[2]::int as climbs, sum(case m[1] when '}' then -1 else 1 end) over (order by i) as depth
-             from regexp_matches(tree, '(?<!\\)(\{VAR [^{}]*:varlevelsup (\d+)|\{QUERY|\{|\})', 'g') with ordinality as x(m, i))
-           select from node v where climbs = (select count(*) from node q where q.text = '{QUERY' and q.i < v.i
-             and not exists (select from node o where o.i > q.i and o.i < v.i and o.depth < q.depth))) as reads_column,
+             from regexp_matches(tree, '(?<!\\)(\{VAR [^{}]*:varlevelsup (\d+)|\{QUERY|\{|\})', 'g') with ordinality as x(m, i)
+           ), query as materialized (
+             select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
+           select from node v where climbs = (select count(*) from query q where v.i between q.i and q.closes)) as reads_column,
          cond ~* re or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m
            where pg_get_functiondef(m[1]::oid) ~* re) as reads_role
   from conditions c cross join (values ('\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''')) claim(re)

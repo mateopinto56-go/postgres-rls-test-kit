@@ -148,6 +148,9 @@ create policy fine_6 on t for select using (exists (select from projects p where
 create policy fine_10 on t using (owner_id = app.uid() or exists (select from projects p where p.owner_id = app.uid()));
 create policy fine_11 on t using (exists (select from projects p where p.owner_id = app.uid()) and owner_id is null);
 create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row level security;
+-- A long condition: it has to be read in a moment, see statement_timeout below.
+do $$ begin execute 'create policy fine_12 on t for select using (owner_id = app.uid()'
+  || repeat(' or exists (select from projects p where p.owner_id = app.uid())', 60) || ')'; end $$;
 create policy fine_7 on "Odd names" using ("Paid?");
 create policy fine_8 on "Odd names" using ("Odd names" is not null);
 create table open_1 (id int); grant select, insert on open_1 to app_user, app_anon;
@@ -159,7 +162,7 @@ create table fine_9 (id int); grant select on fine_9 to current_user;
 create function planted(text, name, text) returns text language sql as $$ select 'planted' $$;
 create aggregate string_agg(name, text) (sfunc = planted, stype = text);
 SQL
-$PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
+PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=10s" $PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
 diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name what it should (< expected, > got)"; exit 1; }
 no RLS|app|open_3||select|app_user
 no RLS|public|open_1||insert, select|app_anon, app_user
