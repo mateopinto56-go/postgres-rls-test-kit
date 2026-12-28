@@ -13,8 +13,8 @@ Fixes a hole in `sql/tests.sql` that is present in every version before this one
 
 **What to change in your copy.**
 
-- Copy `t.set_claims`, which now takes the role as a fourth argument, and the five functions that call it. If your roles have other names, change `'app_user'` inside `t.as_changes`.
-- Add identity 7 to `t.who` and a seventh value to each `t.as_everyone` check: `denied` if an anonymous request must reach nothing. If it may read some rows, add them to `t.allowed` too.
+- Copy `t.set_claims`, which now takes the role as a fourth argument, and the five functions that call it. If your roles have other names, change both mentions of `app_user` inside `t.as_changes`.
+- Add identity 7 to `t.who` (its `app_role` is `''`, not null) and a seventh value to each `t.as_everyone` check: `denied` if an anonymous request must reach nothing. If it may read some rows, add them to `t.allowed` too.
 
 Also new: `bash tests/run.sh --demo` adds a wrong policy to the example, shows the row that leaks and the check that notices.
 
