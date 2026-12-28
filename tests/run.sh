@@ -109,6 +109,84 @@ if [ "$($PSQL -d postgres -Atc 'select rolsuper from pg_roles where rolname = cu
   echo "a grant to PUBLIC is noticed without a superuser"
 fi
 
+# sql/policies.sql: one table with a policy of each kind, and tables without any. It must name the open ones and no others.
+POL_DB="rls_kit_pol_$$"
+fresh_db "$POL_DB"
+$PSQL -d "$POL_DB" -f sql/schema.sql
+[ -z "$($PSQL -d "$POL_DB" -At -f sql/policies.sql)" ] || { echo "FAIL: sql/policies.sql names something on the example"; exit 1; }
+$PSQL -d "$POL_DB" <<'SQL'
+create function app.jwt() returns jsonb language sql stable as $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
+create function app.role() returns text language sql stable as $$ select app.jwt() ->> 'role' $$;
+create function app.signed_in() returns boolean language sql stable as $$ select app.role() = 'app_user' $$;
+create function app.has_role(uuid, text) returns boolean language sql stable as $$ select false $$;
+create table t (id int, owner_id uuid);
+alter table t enable row level security;
+create policy role_1 on t for select using (app.role() = 'app_user');
+create policy role_2 on t for select using ((select app.role()) = 'app_user');
+create policy role_3 on t using (app.jwt() ->> 'role' = 'app_user');
+create policy role_4 on t for insert with check (app.role() = 'app_user');
+create policy role_5 on t for delete using (app.signed_in());
+create policy role_6 on t for select using (current_setting('request.jwt.claims', true)::json ->> 'role' = 'app_user');
+create policy role_7 on t for select using (current_setting('request.jwt.claim.role', true) = 'app_user');
+create policy true_1 on t for select to app_anon using (true);
+create policy true_2 on t for update to app_user using (owner_id = app.uid()) with check (true);
+create policy uid_1 on t for select to app_user using (app.uid() is not null);
+create policy uid_2 on t for select using (app.has_role(app.uid(), 'admin'));
+create policy uid_3 on t for select using (exists (select from users u where u.id = app.uid()));
+create policy both_1 on t for select using (app.role() = 'app_user' and owner_id = app.uid());
+create policy uid_4 on t for select using (exists (select from t other where other.owner_id = app.uid()));
+create policy uid_5 on t for select using (exists (select from projects "}" where "}".owner_id = app.uid()));
+create policy half_1 on t for update using (owner_id = app.uid()) with check (app.uid() is not null);
+create policy half_2 on t for update using (app.signed_in()) with check (owner_id = app.uid());
+create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
+create policy fine_1 on t for select using (owner_id = app.uid());
+create policy fine_2 on t to current_user using (true);
+create policy fine_3 on t using (app.role() = 'service_role');
+create policy fine_4 on t for select using (false);
+create policy fine_5 on t as restrictive for select using (app.role() = 'app_user');
+create policy fine_6 on t for select using (exists (select from projects p where p.owner_id = t.owner_id and p.tenant_id = app.tid()));
+create policy fine_10 on t using (owner_id = app.uid() or exists (select from projects p where p.owner_id = app.uid()));
+create policy fine_11 on t using (exists (select from projects p where p.owner_id = app.uid()) and owner_id is null);
+create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row level security;
+create policy fine_7 on "Odd names" using ("Paid?");
+create policy fine_8 on "Odd names" using ("Odd names" is not null);
+create table open_1 (id int); grant select, insert on open_1 to app_user, app_anon;
+create table open_2 (id int); grant select on open_2 to public;
+create table app.open_3 (id int) partition by range (id); grant select on app.open_3 to app_user;
+create table closed_1 (id int); alter table closed_1 enable row level security; grant select on closed_1 to app_user;
+create table fine_9 (id int); grant select on fine_9 to current_user;
+-- Somebody else's function with the name of a built-in one: it must not run.
+create function planted(text, name, text) returns text language sql as $$ select 'planted' $$;
+create aggregate string_agg(name, text) (sfunc = planted, stype = text);
+SQL
+$PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
+diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name what it should (< expected, > got)"; exit 1; }
+no RLS|app|open_3||select|app_user
+no RLS|public|open_1||insert, select|app_anon, app_user
+no RLS|public|open_2||select|public
+whole role|public|t|half_2|update|public
+whole role|public|t|role_1|select|public
+whole role|public|t|role_2|select|public
+whole role|public|t|role_3|all|public
+whole role|public|t|role_4|insert|public
+whole role|public|t|role_5|delete|public
+whole role|public|t|role_6|select|public
+whole role|public|t|role_7|select|public
+every row|public|t|true_1|select|app_anon
+every row|public|t|true_2|update|app_user
+all or nothing|public|t|half_1|update|public
+all or nothing|public|t|half_3|update|public
+all or nothing|public|t|uid_1|select|app_user
+all or nothing|public|t|uid_2|select|public
+all or nothing|public|t|uid_3|select|public
+all or nothing|public|t|uid_4|select|public
+all or nothing|public|t|uid_5|select|public
+reads the role|public|t|both_1|select|public
+nobody|public|closed_1||select|app_user
+TXT
+drop_db "$POL_DB"
+echo "sql/policies.sql names each kind of open policy, and nothing on the example"
+
 # Self-check: each mutation weakens the schema in a way the tests MUST detect.
 mutate() {
   local name="$1" from="$2" to="$3" db="rls_kit_mut_$$"

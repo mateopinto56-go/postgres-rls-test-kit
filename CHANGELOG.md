@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## [v0.3.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.3.0) - 2026-12-28
+
+New: `sql/policies.sql`, a query to run on your own database before you write any test. It lists the tables without RLS that somebody else can reach, and the policies whose condition looks at no column of the row, such as `using (auth.role() = 'authenticated')`, which lets every user read the rows of every other. It only reads the catalog: it changes nothing and reads none of your rows.
+
+Nothing to change if you already use the tests.
+
 ## [v0.2.1](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.2.1) - 2026-12-28
 
 Fixes a hole in `sql/tests.sql` that is present in every version before this one: the tests could pass on a schema that leaks. If you use them on your own schema, update and run them again.

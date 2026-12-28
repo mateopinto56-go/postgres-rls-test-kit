@@ -12,12 +12,33 @@ Míralo en tu máquina (necesita PostgreSQL instalado y usa una base de datos de
 git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh --demo
 ```
 
-Prueba un ejemplo con datos inventados, no tu base de datos. Para probar tus tablas hay que [reescribir las comprobaciones](#prueba-tu-propio-esquema).
+Eso corre sobre un ejemplo con datos inventados, no sobre tu base de datos. Para la tuya hay dos pasos: [mirar tus políticas](#mira-tus-propias-políticas), que es una sola orden, y [reescribir las comprobaciones](#prueba-tu-propio-esquema) para tus tablas.
+
+## Mira tus propias políticas
+
+```sh
+psql -X -q -d DB -f sql/policies.sql
+```
+
+Lista las tablas sin RLS a las que llega alguien más y las políticas cuya condición no mira ninguna columna de la fila, así que quien la cumple llega a todas las filas. En una base de datos con tres errores:
+
+```text
+    finding     | schema |  table   |  policy   | command | roles  |                  condition
+----------------+--------+----------+-----------+---------+--------+---------------------------------------------
+ no RLS         | public | coupons  |           | select  | anon   |
+ whole role     | public | invoices | signed in | select  | public | using (auth.role() = 'authenticated'::text)
+ all or nothing | public | profiles | edit      | update  | public | with check (auth.uid() IS NOT NULL)
+```
+
+Aquí cualquiera puede leer los cupones, cualquiera que se haya registrado puede leer todas las facturas y un usuario puede poner su perfil a nombre de otro.
+
+Solo lee el catálogo: no cambia nada ni lee tus filas. Cada línea es algo que hay que leer, no siempre un error, y una lista vacía no significa que tus políticas estén bien. El principio de [`sql/policies.sql`](sql/policies.sql), en inglés, dice qué significa cada hallazgo y qué se queda fuera.
 
 ## Qué trae
 
 - `sql/schema.sql`: el ejemplo, con cuatro tablas (tenants, users, projects, tasks). Cada miembro ve sus proyectos y tareas, además de su inquilino y todos sus usuarios; el administrador ve todas las filas de su inquilino y `app_anon` no ve nada. La identidad sale de la configuración `request.jwt.claims` (la convención de PostgREST y Supabase).
 - `sql/tests.sql`: 84 comprobaciones en una transacción que termina en `ROLLBACK`. 81 cambian a un rol limitado, porque los superusuarios se saltan RLS; las otras tres leen el catálogo. Leer, crear, cambiar y borrar se prueban en las cuatro tablas con cada tipo de usuario, mirando qué filas se alcanzan. También falla si una tabla de `public` no tiene RLS forzado o no tiene política, si una tabla, vista o columna está concedida a `PUBLIC` y si un rol de la API puede hacer `TRUNCATE`.
+- `sql/policies.sql`: la consulta que lista las políticas abiertas y las tablas sin RLS.
 - `tests/run.sh`: ejecuta las comprobaciones sobre el ejemplo, que debe pasar, y después lo rompe de 255 maneras, como dejar entrar a quien no debe. Las comprobaciones deben rechazarlas todas.
 
 ## Ejecuta todas las pruebas
@@ -48,7 +69,7 @@ Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquil
 
 ## Límites
 
-Prueba las políticas y permisos que escribes; no puede encontrar una política en la que no pensaste. La comprobación de RLS cubre las tablas normales y las particionadas de `public`; las vistas y las tablas foráneas no se comprueban. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes. Las funciones que `PUBLIC` puede ejecutar no se avisan: PostgreSQL concede ese permiso en cada función nueva, y un esquema normal fallaría siempre. Las peligrosas son las `SECURITY DEFINER`, que se saltan RLS cuando su dueño se la salta; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lista las de `public`.
+Las comprobaciones prueban las políticas y permisos que escribes; no pueden encontrar una política en la que no pensaste, y `sql/policies.sql` solo encuentra las que tienen una condición que no mira ninguna columna de la fila. La comprobación de RLS cubre las tablas normales y las particionadas de `public`; las vistas y las tablas foráneas no se comprueban. Las claims se aceptan tal cual (una API real verifica antes el token). Las vistas, las funciones `SECURITY DEFINER` y los buckets de almacenamiento necesitan sus propias pruebas; añádelas con los mismos ayudantes. Las funciones que `PUBLIC` puede ejecutar no se avisan: PostgreSQL concede ese permiso en cada función nueva, y un esquema normal fallaría siempre. Las peligrosas son las `SECURITY DEFINER`, que se saltan RLS cuando su dueño se la salta; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lista las de `public`.
 
 Las comprobaciones trabajan con los datos de ejemplo. No detectan: una clave foránea con `ON DELETE CASCADE`, que borra filas que RLS protegería; un rol de la API que es miembro de un rol con `BYPASSRLS`; ni una política que depende de un valor que el ejemplo no tiene, como `using (done)` u otro `app_role`. Tampoco prueban una petición de `app_user` cuyas claims no nombran usuario. Tampoco avisan de una vista o vista materializada concedida a un rol de la API en vez de a `PUBLIC`.
 
