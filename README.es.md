@@ -6,7 +6,7 @@
 
 ![Terminal, en inglés: se añade a propósito una política equivocada. Alice, del inquilino A, pide sus tareas y recibe Alice 1, Alice 2 y Bob 1; Bob es del inquilino B. Las pruebas lo notan: esperaban 2 filas y llegaron 3](docs/demo.gif)
 
-Míralo en tu máquina (necesita PostgreSQL instalado y usa una base de datos desechable):
+Míralo en tu máquina (necesita PostgreSQL instalado y usa una base de datos desechable; con `PGHOST` puesto, [usa ese servidor](#ejecuta-todas-las-pruebas)):
 
 ```sh
 git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh --demo
@@ -30,11 +30,11 @@ bash tests/run.sh
 
 CI ejecuta las pruebas con PostgreSQL 16, y una vez con la versión que trae la imagen de Ubuntu de GitHub (`.github/workflows/ci.yml`).
 
-Necesita PostgreSQL (`psql`, `initdb` y `pg_ctl`, en el PATH o donde los instalan Debian, Ubuntu y Homebrew), además de `python3` (`tests/run.sh` lo usa para generar las variantes rotas): sin `PGHOST` levanta un clúster local desechable en una carpeta temporal y lo elimina. Para usar un servidor existente, define las variables `PG*` estándar (ver `examples/pg-connection.example.conf`; CI usa un contenedor de servicio). En ese servidor el script borra las bases de datos que crea, pero los roles `app_user` y `app_anon` se quedan: `sql/schema.sql` los crea si no existen, y los roles son de todo el servidor. Antes de borrarlos, comprueba que nada tuyo los usa.
+Necesita PostgreSQL (`psql`, `initdb` y `pg_ctl`, en el PATH o donde los instalan Debian, Ubuntu y Homebrew), además de `python3` (`tests/run.sh` lo usa para generar las variantes rotas): sin `PGHOST` levanta un clúster local desechable en una carpeta temporal y lo elimina. Para usar un servidor existente, define las variables `PG*` estándar (ver `examples/pg-connection.example.conf`; CI usa un contenedor de servicio). En ese servidor el script borra las bases de datos que crea, pero los roles `app_user` y `app_anon` se quedan: `sql/schema.sql` los crea si no existen, y los roles son de todo el servidor. Antes de borrarlos, comprueba que nada tuyo los usa. Si paras el script a medias (con Ctrl-C o cerrando la terminal), puede dejar su carpeta temporal y PostgreSQL en marcha o, en tu servidor, bases de datos y roles con nombre `rls_kit_…`.
 
 ## Prueba tu propio esquema
 
-Carga tu esquema en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), reescribe en `sql/tests.sql` los datos, las filas que puede alcanzar cada identidad (`t.allowed`) y las 81 comprobaciones que nombran tablas del ejemplo, más el `delete from tasks;` que hay entre ellas, y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
+Carga tu esquema en una base de datos (usa una copia, no una base en uso: las pruebas cambian y borran filas y, aunque todo se deshace, bloquean las tablas y disparan sus triggers), reescribe en `sql/tests.sql` los datos, las filas que puede alcanzar cada identidad (`t.allowed`) y las 81 comprobaciones que nombran tablas del ejemplo, más el `delete from tasks;` que hay entre ellas (si tus id no son `uuid`, cambia ese tipo en `t.allowed`, `uuid[]` y `::uuid` en `t.as_everyone`, y `uid` y `tid` en las cinco funciones anteriores y en `t.who`), y ejecuta `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Conéctate como superusuario, o con un rol con `BYPASSRLS` que pueda escribir en esas tablas, crear un esquema en la base y hacer `SET ROLE` a los dos roles de la API; con menos, la ejecución se para con un error.
 
 Prueba `UPDATE` y `DELETE` sin `WHERE`, como hace `as_everyone` (deshace cada sentencia). Con un `WHERE`, PostgreSQL aplica también la política de `SELECT`, y una política que abre solo `DELETE` a todas las filas parece segura.
 

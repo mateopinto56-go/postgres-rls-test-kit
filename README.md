@@ -6,7 +6,7 @@ English | [Español](README.es.md)
 
 ![Terminal: a wrong policy is added on purpose. Alice, in tenant A, asks for her tasks and gets Alice 1, Alice 2 and Bob 1; Bob is in tenant B. The tests notice: FAIL member sees only their own tasks (2 of 4): expected 2 row(s), got 3](docs/demo.gif)
 
-See it on your machine (it needs PostgreSQL installed, and uses a throwaway database):
+See it on your machine (it needs PostgreSQL installed, and uses a throwaway database; with `PGHOST` set, [it uses that server](#run-all-the-tests)):
 
 ```sh
 git clone https://github.com/mateopinto56-go/postgres-rls-test-kit.git && cd postgres-rls-test-kit && bash tests/run.sh --demo
@@ -30,11 +30,11 @@ bash tests/run.sh
 
 CI runs the tests against PostgreSQL 16, and once against the version that comes with GitHub's Ubuntu image (`.github/workflows/ci.yml`).
 
-Needs PostgreSQL (`psql`, `initdb` and `pg_ctl`, on the PATH or where Debian, Ubuntu and Homebrew install them), plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container). On that server the script drops the databases it creates, but the roles `app_user` and `app_anon` stay: `sql/schema.sql` creates them if they do not exist, and roles belong to the whole server. Before you drop them, make sure nothing of yours uses them.
+Needs PostgreSQL (`psql`, `initdb` and `pg_ctl`, on the PATH or where Debian, Ubuntu and Homebrew install them), plus `python3` (`tests/run.sh` uses it to build the broken variants): with no `PGHOST` set it starts a throwaway local cluster in a temporary folder and removes it. To use an existing server instead, set the standard `PG*` variables (see `examples/pg-connection.example.conf`; CI uses a service container). On that server the script drops the databases it creates, but the roles `app_user` and `app_anon` stay: `sql/schema.sql` creates them if they do not exist, and roles belong to the whole server. Before you drop them, make sure nothing of yours uses them. If you stop the script halfway (Ctrl-C, or closing the terminal), it can leave its temporary folder and PostgreSQL behind or, on your server, databases and roles named `rls_kit_…`.
 
 ## Test your own schema
 
-Load your schema into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), rewrite in `sql/tests.sql` the data, the rows each identity may reach (`t.allowed`) and the 81 checks that name tables of the example, plus the `delete from tasks;` between them, then run `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
+Load your schema into a database (use a copy, not a live one: the tests change and delete rows, and although everything is undone, they lock the tables and fire their triggers), rewrite in `sql/tests.sql` the data, the rows each identity may reach (`t.allowed`) and the 81 checks that name tables of the example, plus the `delete from tasks;` between them (if your ids are not `uuid`, change that type in `t.allowed`, `uuid[]` and `::uuid` in `t.as_everyone`, and `uid` and `tid` in the five functions before it and in `t.who`), then run `psql -X -v ON_ERROR_STOP=1 -d DB -f sql/tests.sql`. Connect as a superuser, or as a role with `BYPASSRLS` that can write to those tables, create a schema in the database and `SET ROLE` to both API roles; with less, the run stops with an error.
 
 Test `UPDATE` and `DELETE` without a `WHERE`, as `as_everyone` does (it undoes each statement). With a `WHERE`, PostgreSQL applies the `SELECT` policy too, and a policy that opens only `DELETE` to every row looks safe.
 
