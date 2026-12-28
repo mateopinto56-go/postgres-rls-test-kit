@@ -18,7 +18,7 @@ It tests an example with invented data, not your database. To test your own tabl
 
 - `sql/schema.sql`: the example, with four tables (tenants, users, projects, tasks). Members see their own projects and tasks, plus their tenant and all its users; admins see every row of their tenant; `app_anon` sees nothing. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
 - `sql/tests.sql`: 84 checks in one transaction that ends in `ROLLBACK`. 81 of them switch to a limited role, because superusers bypass RLS; the other three read the catalog. Read, insert, update and delete are tried on all four tables as each kind of user, checking which rows are reached. It also fails on a `public` table without forced RLS or without a policy, on a table, view or column granted to `PUBLIC`, and on an API role that can `TRUNCATE`.
-- `tests/run.sh`: runs the checks on the example, which must pass, and then breaks the example in 231 ways, such as letting the wrong person in. The checks must reject every one.
+- `tests/run.sh`: runs the checks on the example, which must pass, and then breaks the example in 255 ways, such as letting the wrong person in. The checks must reject every one.
 
 ## Run all the tests
 
@@ -44,13 +44,13 @@ Test `UPDATE` and `DELETE` without a `WHERE`, as `as_everyone` does (it undoes e
 
 ## Using it with Supabase
 
-Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. Supabase projects can grant every privilege on new `public` tables to `anon` and `authenticated` ([default privileges](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), and then the check that `users` cannot be modified fails. In `sql/schema.sql`, after the `create table` statements and before the `grant` ones, add `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. We have not run these steps on a Supabase project.
+Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument, and `t.as_changes` has it inside: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. Supabase projects can grant every privilege on new `public` tables to `anon` and `authenticated` ([default privileges](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), and then the check that `users` cannot be modified fails. In `sql/schema.sql`, after the `create table` statements and before the `grant` ones, add `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. We have not run these steps on a Supabase project.
 
 ## Limits
 
 It tests the policies and grants you write; it cannot find a policy you forgot to think about. The RLS lint covers ordinary and partitioned tables in `public`; views and foreign tables are not linted. Claims are trusted as given (a real API verifies the token first). Views, `SECURITY DEFINER` functions and storage buckets need their own tests; add them with the same helpers. Functions that `PUBLIC` may execute are not reported: PostgreSQL grants that on every new function, so a normal schema would always fail. The dangerous ones are `SECURITY DEFINER`, which skip RLS when their owner does; `select oid::regprocedure from pg_proc where prosecdef and pronamespace = 'public'::regnamespace;` lists the ones in `public`.
 
-The checks work on the example data. They do not notice: a foreign key with `ON DELETE CASCADE`, which deletes rows RLS would protect; an API role that belongs to a role with `BYPASSRLS`; or a policy that depends on a value the example does not have, such as `using (done)` or another `app_role`. A view or materialized view granted to an API role, instead of to `PUBLIC`, is not reported either.
+The checks work on the example data. They do not notice: a foreign key with `ON DELETE CASCADE`, which deletes rows RLS would protect; an API role that belongs to a role with `BYPASSRLS`; or a policy that depends on a value the example does not have, such as `using (done)` or another `app_role`. They also do not try a request of `app_user` whose claims name no user. A view or materialized view granted to an API role, instead of to `PUBLIC`, is not reported either.
 
 ## License
 

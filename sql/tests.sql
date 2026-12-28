@@ -9,11 +9,12 @@ begin;
 create schema t;
 
 -- set_claims(user, tenant, app_role, db_role): the claims of the next statement. With the first three null the setting is empty, as
--- in a request without a token. A policy that tests the setting itself, and not a claim, is only noticed that way. Otherwise the
+-- on a connection that sends no claims. A policy that tests the setting itself, and not a claim, is only noticed that way. Otherwise the
 -- claims carry the role, as PostgREST and Supabase send it: a policy such as auth.role() = 'authenticated' opens only with it.
+-- An empty app_role leaves that claim out: PostgREST sends an anonymous request with the role and nothing else.
 create function t.set_claims(uid uuid, tid uuid, arole text, dbrole text) returns void language sql as $$
   select set_config('request.jwt.claims', case when coalesce(uid::text, tid::text, arole) is null then ''
-    else json_strip_nulls(json_build_object('role', dbrole, 'sub', uid, 'tenant_id', tid, 'app_role', arole))::text end, true)
+    else json_strip_nulls(json_build_object('role', dbrole, 'sub', uid, 'tenant_id', tid, 'app_role', nullif(arole, '')))::text end, true)
 $$;
 
 -- as_count(user, tenant, app_role, db_role, query, expected_rows, label)
@@ -176,7 +177,7 @@ insert into t.who values
   (4, 'no identity claims', null, null, null, 'app_user'),
   (5, 'the anonymous role', :ALICE, :A, 'member', 'app_anon'),
   (6, 'the anonymous role with no identity claims', null, null, null, 'app_anon'),
-  (7, 'the anonymous role with claims that name no user', null, null, 'anon', 'app_anon');
+  (7, 'the anonymous role with claims that name no user', null, null, '', 'app_anon');
 -- The rows each identity may reach, written from the design and not read through the policies. The anonymous role has none.
 insert into t.allowed
   select 'tenants', w.n, x.id from t.who w join tenants x on x.id = w.tid where w.dbrole = 'app_user' union all

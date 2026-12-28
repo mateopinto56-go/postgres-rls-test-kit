@@ -248,7 +248,7 @@ for policy in tenants_read users_read projects_rw tasks_rw; do
   table=${policy%_*}
   for op in select update delete; do
     killed "$op on $table opened to anybody logged in" "grant $op on $table to app_user; create policy extra on $table for $op using (app.claim('role') = 'app_user')"
-    killed "$op on $table opened to claims that name no user" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op using (app.claim('role') = 'app_anon' and app.uid() is null)"
+    killed "$op on $table opened to claims that name no user" "alter policy $policy on $table to app_user; grant usage on schema app to app_anon; grant $op on $table to app_anon; create policy extra on $table for $op using (app.claim('role') = 'app_anon' and app.uid() is null and app.claim('app_role') is null)"
   done
 done
 killed "update (id) on tasks opened to anonymous, and a trigger that stops only the owner" "create function keep_id() returns trigger language plpgsql as 'begin if new.id <> old.id and old.owner_id = app.uid() then raise exception ''id cannot change''; end if; return new; end';
