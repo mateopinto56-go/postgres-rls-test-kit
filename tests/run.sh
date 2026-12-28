@@ -149,8 +149,8 @@ create policy fine_10 on t using (owner_id = app.uid() or exists (select from pr
 create policy fine_11 on t using (exists (select from projects p where p.owner_id = app.uid()) and owner_id is null);
 create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row level security;
 -- A long condition: it has to be read in a moment, see statement_timeout below.
-do $$ begin execute 'create policy fine_12 on t for select using (owner_id = app.uid()'
-  || repeat(' or exists (select from projects p where p.owner_id = app.uid())', 60) || ')'; end $$;
+do $$ begin execute 'create policy fine_12 on t for select using ('
+  || repeat('exists (select from projects p where p.owner_id = app.uid()) or ', 120) || 'owner_id = app.uid())'; end $$;
 create policy fine_7 on "Odd names" using ("Paid?");
 create policy fine_8 on "Odd names" using ("Odd names" is not null);
 create table open_1 (id int); grant select, insert on open_1 to app_user, app_anon;

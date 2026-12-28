@@ -4,7 +4,7 @@ What changed in each release, newest first. Versions follow [Semantic Versioning
 
 ## Unreleased
 
-- `sql/policies.sql` took more than 25 seconds on a policy with 60 subqueries. Now it takes less than one.
+- `sql/policies.sql` could take many seconds on a policy with dozens of subqueries (13 with 60 of them, on our machine). Now it takes less than one.
 - Its header says to run it alone: it ends with a commit, which would also commit a transaction of yours that was open.
 
 ## [v0.3.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.3.0) - 2026-12-28
