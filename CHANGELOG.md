@@ -6,7 +6,7 @@ What changed in each release, newest first. Versions follow [Semantic Versioning
 
 - `sql/policies.sql` could take many seconds on a policy with dozens of subqueries (13 with 60 of them, on our machine). Now it takes less than one.
 - Its header says to run it alone: it ends with a commit, which would also commit a transaction of yours that was open.
-- `tests/run.sh` stops the server it started before anything else when it ends. Cut short by a time limit, it could leave that server running.
+- When `tests/run.sh` ends, it stops its own server before doing anything else. Before, a run cut short by a time limit could leave that server running.
 
 ## [v0.3.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.3.0) - 2026-12-28
 

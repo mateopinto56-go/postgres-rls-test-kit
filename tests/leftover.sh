@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that tests/run.sh, when it aborts inside a broken variant, leaves no throwaway database or role on an existing server.
+# Checks that tests/run.sh, when it aborts inside a broken variant, leaves no throwaway database or role on an existing server,
+# and that it stops a server of its own before any other call to psql.
 # Uses the server in PGHOST; without it, starts a throwaway cluster for the duration of the check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,4 +36,20 @@ if bash "$dir/tests/run.sh" >"$dir/out" 2>&1; then echo "FAIL: tests/run.sh did 
 grep -q "mutation text not found" "$dir/out" || { cat "$dir/out"; exit 1; }
 after=$(left)
 [ "$before" = "$after" ] || { echo "FAIL: tests/run.sh left databases or roles on the server:" $after; exit 1; }
+
+# With its own server, the same run must stop that server first, before anything a time limit could cut short.
+# PostgreSQL refuses to run as root, so this part is skipped there.
+if [ "$(id -u)" != 0 ] && command -v initdb >/dev/null && command -v pg_ctl >/dev/null; then
+  mkdir "$dir/bin"
+  for t in psql pg_ctl; do
+    printf '#!/bin/sh\necho "%s $*" >>"%s"\nexec "%s" "$@"\n' "$t" "$dir/calls" "$(command -v "$t")" >"$dir/bin/$t"
+    chmod +x "$dir/bin/$t"
+  done
+  if env -u PGHOST -u PGPORT -u PGUSER PATH="$dir/bin:$PATH" bash "$dir/tests/run.sh" >"$dir/out" 2>&1; then echo "FAIL: tests/run.sh did not abort"; exit 1; fi
+  grep -q "mutation text not found" "$dir/out" || { cat "$dir/out"; exit 1; }
+  # The run aborts right after it creates a database: the next call must be the stop.
+  if [[ "$(tail -2 "$dir/calls")" != psql*"create database"*$'\n'pg_ctl*stop ]]; then
+    echo "FAIL: tests/run.sh did something else before stopping its own server:"; tail -3 "$dir/calls"; exit 1
+  fi
+fi
 echo "LEFTOVER CHECK PASSED"

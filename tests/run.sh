@@ -15,7 +15,7 @@ CREATED_ROLE=""
 cleanup() {
   local db
   if [ -n "$CLUSTER" ]; then
-    # Its own server goes first and whole: a run that is cut short may not have time for more, and would leave it running.
+    # Its own server goes first: a run that is cut short may not have time for more, and would leave it running.
     pg_ctl -D "$CLUSTER/data" -m immediate stop >/dev/null 2>&1 || true
   else
     for db in $CREATED_DBS; do psql -X -q -d postgres -c "drop database if exists \"$db\"" >/dev/null 2>&1 || true; done
