@@ -2,7 +2,7 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## [v0.4.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.4.0) - 2027-01-19
+## [v0.4.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.4.0) - 2026-12-31
 
 `sql/policies.sql` finds three more kinds of hole, and the README has a workflow that stops a pull request that opens a new one. If a program of yours reads the list: the column `table` is called `name` now, and `finding` has three new values, `skips RLS`, `user metadata` and `same for all`.
 
