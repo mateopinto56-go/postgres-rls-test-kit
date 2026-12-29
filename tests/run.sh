@@ -177,6 +177,7 @@ create policy meta_5 on t for select using (id::text = 'x' or app.jwt() @> '{"us
 create policy meta_6 on t for select using (id::text = 'x' or app.jwt() @@ '$.user_metadata.team == "a"');
 create policy fine_30 on t for select using (id::text = 'x' or app.jwt() @> '{"app_metadata": {"team": "a"}}');
 create policy fine_23 on t for select using (id::text = app.jwt() -> 'app_metadata' ->> 'team');
+create table wide(id int, user_metadata text, name text); create policy fine_29 on wide for select using (concat(id, user_metadata, name) = '1ab');
 create policy fine_24 on t as restrictive for select using (app.jwt() -> 'user_metadata' ->> 'team' is not null);
 create policy true_1 on t for select to app_anon using (true);
 create policy true_2 on t for update to app_user using (owner_id = app.uid()) with check (true);
@@ -191,7 +192,7 @@ create policy half_2 on t for update using (app.signed_in()) with check (owner_i
 create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
 create policy same_3 on t using (id = 1 and lower(owner_id::text) like 'a%');
 create policy same_4 on t for update using (owner_id = app.uid()) with check (id in (1, 2) and now() < '2030-01-01');
-create policy same_5 on t for delete using (id = 1 and now() > '2020-01-01'::timestamptz + interval '1 day' and to_char(now(), 'YYYY') > '2020');
+create policy same_5 on t for delete using (id = 1 and now() > '2020-01-01'::timestamptz + interval '1 day' and to_char(now(), 'YYYY') > '2020' and to_char(now() - '2020-01-01'::timestamptz, 'DD') > '1');
 create policy same_6 on t for delete using (id = 1 and current_date > '2020-01-01' and localtimestamp > '2020-01-01');
 create policy fine_31 on t for delete using (id = 1 and session_user = 'x');
 create policy fine_25 on t for select using (id = 1);
@@ -234,7 +235,12 @@ create rule by_rule as on insert to skip_9 do instead insert into kept values (n
 create view fine_22 with (security_invoker = tru) as select * from kept; grant select on fine_22 to app_user;
 create view fine_15 as select * from kept; grant trigger, references on fine_15 to app_user;
 create view fine_16 as select * from fine_9; grant select on fine_16 to app_user;
+create function rows_of_kept() returns setof kept language sql stable as 'select * from public.kept'; create view fine_28 as select * from rows_of_kept(); grant select on fine_28 to app_user;
+create materialized view skip_19 as select * from rows_of_kept(); create view skip_20 as select * from skip_19; grant select on skip_19, skip_20 to app_user;
+create schema closed; create function closed.all_kept() returns setof kept language sql stable security definer as 'select * from public.kept';
+create view skip_21 as select * from closed.all_kept(); create view skip_22 as select * from skip_21; grant select on skip_21, skip_22 to app_user;
 create function skip_5(who uuid) returns bigint language sql security definer as 'select count(*) from kept';
+create function skip_15(the_first_parameter uuid, the_second_parameter uuid, the_third_parameter uuid) returns bigint language sql security definer as 'select count(*) from kept';
 create function app.skip_6() returns bigint language sql security definer as 'select count(*) from kept';
 create function me() returns text language sql stable as $$ select current_setting('app.me', true) $$;
 create function skip_10(who text default me()) returns bigint language sql security definer as 'select count(*) from kept where who = current_user';
@@ -264,6 +270,7 @@ no RLS|public|open_1||insert, select|app_anon, app_user
 no RLS|public|open_2||select|public
 skips RLS|app|skip_6()||execute|app_user|runs as OWNER, does not look at who asks
 skips RLS|public|skip_10(who text)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_15(the_first_parameter uuid, the_second_parameter uuid, the_third_parameter uuid)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|skip_18(who text)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|Skip 3||select, update|public|reads public.kept as OWNER
@@ -273,7 +280,11 @@ skips RLS|public|skip_12()||execute|public|runs as OWNER
 skips RLS|public|skip_13()||execute|public|runs as OWNER
 skips RLS|public|skip_16()||execute|public|runs as OWNER
 skips RLS|public|skip_17()||execute|public|runs as OWNER
+skips RLS|public|skip_19||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
+skips RLS|public|skip_20||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_21||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_22||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER
@@ -310,12 +321,13 @@ same for all|public|t|same_6|delete|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT
-# And the list is right about them: app_user reads the row through each of the eight that read, writes through skip_9, and does not read through the four that are fine.
+# And the list is right about them: app_user reads the row through each of the twelve that read, writes through skip_9, and does not read through the five that are fine.
 $PSQL -d "$POL_DB" -c "begin" -c "set role app_user" -c "insert into skip_9 values (2)" -c "rollback" || { echo "FAIL: skip_9 does not write as its owner"; exit 1; }
 GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) from skip_1), (select count(*) from skip_2), (select count(*) from "Skip 3"),
   (select count(*) from skip_4), skip_5(null), app.skip_6(), (select count(*) from fine_14), (select count(*) from fine_21), fine_17(),
-  (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22)')
-[ "$GOT" = "1|1|1|1|1|1|0|0|0|1|1|0" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
+  (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22), (select count(*) from fine_28),
+  (select count(*) from skip_19), (select count(*) from skip_20), (select count(*) from skip_21), (select count(*) from skip_22)')
+[ "$GOT" = "1|1|1|1|1|1|0|0|0|1|1|0|0|1|1|1|1" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
 drop_db "$POL_DB"
 echo "sql/policies.sql names each kind of open policy, and nothing on the example"
 

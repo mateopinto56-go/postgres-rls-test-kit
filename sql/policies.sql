@@ -32,7 +32,7 @@
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
 -- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions,
--- functions that extensions create, what a view reads only through a function, what a function reads only through another one,
+-- functions that extensions create, what a view reads through a function that does not return rows of the table, what a function reads only through another one,
 -- and views on a table without RLS. A subquery, `concat` or a function of yours that is not immutable counts as looking at who asks, even if
 -- it does not: such a policy is not listed as `same for all`.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
@@ -62,19 +62,24 @@ with recursive conditions as (
          -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. Dates and the clock do not know.
          tree ~ '\{SUBLINK |\{SQLVALUEFUNCTION :op (9|1\d) ' or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m join pg_proc p on p.oid = m[1]::oid
            where p.provolatile <> 'i' and not (p.pronamespace = 'pg_catalog'::regnamespace
-             and p.proargtypes::oid[] || p.prorettype && '{date,time,timetz,timestamp,timestamptz}'::regtype[]::oid[])) as knows_who,
-         code ~* '''user_metadata''|"user_metadata"|[$][.]user_metadata\M|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
+             and p.proargtypes::oid[] || p.prorettype && '{date,time,timetz,timestamp,timestamptz,interval}'::regtype[]::oid[])) as knows_who,
+         code ~* '''user_metadata''|"user_metadata"|[$][.]user_metadata\M|''\{([^'']*,)?\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
   from conditions c cross join lateral (  -- what the condition says, and the functions that it calls
     select concat_ws(' ', cond, string_agg(distinct pg_get_functiondef(m[1]::oid), ' ')) from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m) called(code)
 ), reach as (
   -- From each view, down to the tables. A view reads as its owner, or with security_invoker as whoever asks, also from inside another view.
   -- Whoever asks is null, or the owner of the materialized view that is being filled. A rule that writes always runs as the owner of its view.
+  -- A function in its FROM runs as whoever asks, or as its owner if it is SECURITY DEFINER.
   select c.oid as view, c.oid as rel, null::oid as reads_as, null::oid as asks from pg_class c where c.relkind in ('v', 'm')
   union
-  select reach.view, d.refobjid, case when lower(c.reloptions::text) ~ 'security_invoker=(t(r|ru|rue)?|y(e|es)?|on|1)\M' and w.ev_type = '1' then asks else c.relowner end,
-         case c.relkind when 'm' then c.relowner else asks end
+  select reach.view, d.refobjid,
+         case when position(':rtekind 0 :relid ' || d.refobjid || ' ' in w.ev_action::text) = 0 then  -- not in its FROM: a function that returns rows of the table
+                coalesce((select p.proowner from pg_depend f join pg_proc p on p.oid = f.refobjid join pg_class t on t.reltype = p.prorettype
+                  where f.classid = 'pg_rewrite'::regclass and f.objid = w.oid and f.refclassid = 'pg_proc'::regclass and p.prosecdef and t.oid = d.refobjid limit 1), asker)
+              when lower(c.reloptions::text) ~ 'security_invoker=(t(r|ru|rue)?|y(e|es)?|on|1)\M' and w.ev_type = '1' then asks else c.relowner end, asker
   from reach join pg_class c on c.oid = rel and c.relkind in ('v', 'm') join pg_rewrite w on w.ev_class = c.oid
        join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = w.oid and d.refclassid = 'pg_class'::regclass and d.refobjid <> c.oid
+       cross join lateral (select case c.relkind when 'm' then c.relowner else asks end) who(asker)
 ), skips as (
   -- RLS does not stop a superuser, a role with BYPASSRLS, or the owner of the table if it is not forced.
   select r.oid as role, r.rolname, c.oid as tbl, format('%I.%I', n.nspname, c.relname) as tblname
@@ -94,7 +99,7 @@ with recursive conditions as (
 ), findings as (
   select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 8 when cond = 'true' then 5 when not reads_column then 6
            when command <> 'select' and not knows_who then 7 end as n,
-         nspname, relname, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
+         nspname, relname::text, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
   from judged where roles is not null and cond <> 'false' and (reads_meta or cond !~* 'service_role')
   union all
   select case when c.relrowsecurity then 9 else 1 end, n.nspname, c.relname, null,
@@ -128,5 +133,5 @@ with recursive conditions as (
 )
 select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'same for all', 'reads the role', 'nobody'])[n] as finding,
        nspname as schema, relname as "name", polname as policy, command, roles, condition
-from findings where n is not null order by n, condition !~ 'who asks$', 2, 3, 4, condition;
+from findings where n is not null order by n, condition !~ 'who asks$', nspname, relname collate "C", polname collate "C", condition collate "C"; -- the same order in every database
 commit;
