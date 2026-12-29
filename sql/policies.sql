@@ -20,6 +20,9 @@
 --   every row        the condition is `true`.
 --   all or nothing   the condition looks at no column of the row: whoever meets it reaches every row. Right for
 --                    `is_admin()`, wrong for `auth.uid() is not null`.
+--   same for all     a policy to write whose condition looks at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`:
+--                    everybody in the column `roles` can write the same rows, whoever they belong to. Right for a form that anybody
+--                    can send. To read is left out, because public rows are usual: `for select using (published)`.
 --   reads the role   it looks at the role and at some column. Tests whose claims carry no role do not try it.
 --   nobody           RLS is on and there is no policy: only roles that skip RLS reach its rows. TRUNCATE skips RLS for everybody.
 --
@@ -51,6 +54,9 @@ with recursive conditions as (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
+         -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. The clock does not know.
+         tree ~ '\{(SUBLINK|SQLVALUEFUNCTION) ' or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m join pg_proc p on p.oid = m[1]::oid
+           where p.provolatile <> 'i' and p.oid not in ('now()'::regprocedure, 'statement_timestamp()'::regprocedure, 'clock_timestamp()'::regprocedure)) as knows_who,
          code ~* '''user_metadata''|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
   from conditions c cross join lateral (  -- what the condition says, and the functions that it calls
     select concat_ws(' ', cond, string_agg(distinct pg_get_functiondef(m[1]::oid), ' ')) from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m) called(code)
@@ -69,11 +75,12 @@ with recursive conditions as (
   from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relrowsecurity and (r.rolsuper or r.rolbypassrls or not c.relforcerowsecurity and pg_has_role(r.oid, c.relowner, 'usage'))
 ), findings as (
-  select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 7 when cond = 'true' then 5 when not reads_column then 6 end as n,
+  select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 8 when cond = 'true' then 5 when not reads_column then 6
+           when command <> 'select' and not knows_who then 7 end as n,
          nspname, relname, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
   from judged where roles is not null and cond <> 'false' and (reads_meta or cond !~* 'service_role')
   union all
-  select case when c.relrowsecurity then 8 else 1 end, n.nspname, c.relname, null,
+  select case when c.relrowsecurity then 9 else 1 end, n.nspname, c.relname, null,
          string_agg(distinct lower(a.privilege_type), ', '), string_agg(distinct coalesce(r.rolname, 'public'), ', '), null
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
        cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
@@ -102,7 +109,7 @@ with recursive conditions as (
       and has_schema_privilege(u.oid, n.oid, 'usage') and case when a.grantee = 0 then true else pg_has_role(u.oid, a.grantee, 'usage') end)
   group by p.oid, n.nspname, p.proname, p.proowner
 )
-select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'reads the role', 'nobody'])[n] as finding,
+select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'same for all', 'reads the role', 'nobody'])[n] as finding,
        nspname as schema, relname as "name", polname as policy, command, roles, condition
 from findings where n is not null order by n, 2, 3, 4, condition;
 commit;

@@ -186,6 +186,11 @@ create policy uid_5 on t for select using (exists (select from projects "}" wher
 create policy half_1 on t for update using (owner_id = app.uid()) with check (app.uid() is not null);
 create policy half_2 on t for update using (app.signed_in()) with check (owner_id = app.uid());
 create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
+create policy same_3 on t using (id = 1 and lower(owner_id::text) like 'a%');
+create policy same_4 on t for update using (owner_id = app.uid()) with check (id in (1, 2) and now() < '2030-01-01');
+create policy fine_25 on t for select using (id = 1);
+create policy fine_26 on t for delete using (owner_id::text = current_user);
+create policy fine_27 on t for delete using (id = 1 and owner_id::text = current_setting('app.owner', true));
 create policy fine_1 on t for select using (owner_id = app.uid());
 create policy fine_2 on t to current_user using (true);
 create policy fine_3 on t using (app.role() = 'service_role');
@@ -198,8 +203,10 @@ create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row l
 -- A long condition: it has to be read in a moment, see statement_timeout below.
 do $$ begin execute 'create policy fine_12 on t for select using ('
   || repeat('exists (select from projects p where p.owner_id = app.uid()) or ', 120) || 'owner_id = app.uid())'; end $$;
-create policy fine_7 on "Odd names" using ("Paid?");
-create policy fine_8 on "Odd names" using ("Odd names" is not null);
+create policy fine_7 on "Odd names" for select using ("Paid?");
+create policy fine_8 on "Odd names" for select using ("Odd names" is not null);
+create policy same_1 on "Odd names" for delete to app_user using ("Paid?");
+create policy same_2 on "Odd names" for insert with check ("Odd names" is not null);
 create table open_1 (id int); grant select, insert on open_1 to app_user, app_anon;
 create table open_2 (id int); grant select on open_2 to public;
 create table app.open_3 (id int) partition by range (id); grant select on app.open_3 to app_user;
@@ -269,6 +276,10 @@ all or nothing|public|t|uid_2|select|public
 all or nothing|public|t|uid_3|select|public
 all or nothing|public|t|uid_4|select|public
 all or nothing|public|t|uid_5|select|public
+same for all|public|Odd names|same_1|delete|app_user
+same for all|public|Odd names|same_2|insert|public
+same for all|public|t|same_3|all|public
+same for all|public|t|same_4|update|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT
