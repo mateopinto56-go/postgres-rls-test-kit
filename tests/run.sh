@@ -208,6 +208,8 @@ create view fine_21 as select * from fine_14; grant select on fine_21 to app_use
 create view skip_4 with (security_invoker = false) as select * from kept; grant select on skip_4 to app_user;
 create materialized view skip_7 as select * from fine_14; grant select on skip_7 to app_user;
 create view skip_8 with (security_invoker = true) as select * from skip_7; grant select on skip_8 to app_user;
+create view skip_9 with (security_invoker = true) as select * from kept; grant select, insert on skip_9 to app_user;
+create rule by_rule as on insert to skip_9 do instead insert into kept values (new.id);
 create view fine_22 with (security_invoker = tru) as select * from kept; grant select on fine_22 to app_user;
 create view fine_15 as select * from kept; grant trigger, references on fine_15 to app_user;
 create view fine_16 as select * from fine_9; grant select on fine_16 to app_user;
@@ -237,6 +239,7 @@ skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_9||insert, select|app_user|reads public.kept as OWNER
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public
@@ -257,7 +260,8 @@ all or nothing|public|t|uid_5|select|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT
-# And the list is right about them: app_user reads the row through each of the eight, and not through the four that are fine.
+# And the list is right about them: app_user reads the row through each of the eight that read, writes through skip_9, and does not read through the four that are fine.
+$PSQL -d "$POL_DB" -c "begin" -c "set role app_user" -c "insert into skip_9 values (2)" -c "rollback" || { echo "FAIL: skip_9 does not write as its owner"; exit 1; }
 GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) from skip_1), (select count(*) from skip_2), (select count(*) from "Skip 3"),
   (select count(*) from skip_4), skip_5(null), app.skip_6(), (select count(*) from fine_14), (select count(*) from fine_21), fine_17(),
   (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22)')

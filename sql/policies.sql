@@ -9,7 +9,8 @@
 --                    reads with the rights of its owner, whom RLS does not stop: the policies of the tables do not count
 --                    there. The last column names the table and the owner; for a function only the owner, because its code is not
 --                    read. Right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
---                    PostgreSQL 15 on; a materialized view cannot have that, so revoke the privilege.
+--                    PostgreSQL 15 on; a materialized view cannot have that, and a rule that writes does
+--                    not obey it: there, revoke the privilege.
 --   whole role       the condition looks at the role in the claims and at no column of the row: it is met for every row, or for
 --                    none. `auth.role() = 'authenticated'` is met by anybody who has signed up. A `role` key in a json
 --                    column counts as the role too.
@@ -22,7 +23,7 @@
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
 -- Left out: roles that skip RLS, conditions that mention service_role, privileges on single columns, trigger functions, functions that extensions
--- create, functions that nobody else can run but a view calls, and views on a table without RLS.
+-- create, what a view reads only through a function, and views on a table without RLS.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
 begin read only;
@@ -51,10 +52,10 @@ with recursive conditions as (
   from conditions c cross join (values ('\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''')) claim(re)
 ), reach as (
   -- From each view, down to the tables. A view reads as its owner, or with security_invoker as whoever asks, also from inside another view.
-  -- Whoever asks is null, or the owner of the materialized view that is being filled.
+  -- Whoever asks is null, or the owner of the materialized view that is being filled. A rule that writes always runs as the owner of its view.
   select c.oid as view, c.oid as rel, null::oid as reads_as, null::oid as asks from pg_class c where c.relkind in ('v', 'm')
   union
-  select reach.view, d.refobjid, case when lower(c.reloptions::text) ~ 'security_invoker=(t(r|ru|rue)?|y(e|es)?|on|1)\M' then asks else c.relowner end,
+  select reach.view, d.refobjid, case when lower(c.reloptions::text) ~ 'security_invoker=(t(r|ru|rue)?|y(e|es)?|on|1)\M' and w.ev_type = '1' then asks else c.relowner end,
          case c.relkind when 'm' then c.relowner else asks end
   from reach join pg_class c on c.oid = rel and c.relkind in ('v', 'm') join pg_rewrite w on w.ev_class = c.oid
        join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = w.oid and d.refclassid = 'pg_class'::regclass and d.refobjid <> c.oid
