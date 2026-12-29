@@ -2,6 +2,11 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+- `sql/policies.sql` could take many seconds on a policy with dozens of subqueries (13 with 60 of them, on our machine). Now it takes less than one.
+- Its header says to run it alone: it ends with a commit, which would also commit a transaction of yours that was open.
+
 ## [v0.3.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.3.0) - 2026-12-28
 
 New: `sql/policies.sql`, a query to run on your own database before you write any test. It lists the tables without RLS that somebody else can reach, and the policies whose condition looks at no column of the row, such as `using (auth.role() = 'authenticated')`, which lets every user read the rows of every other. It only reads the catalog: it changes nothing and reads none of your rows.
