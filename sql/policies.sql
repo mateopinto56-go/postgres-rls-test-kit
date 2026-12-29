@@ -9,8 +9,9 @@
 --                    reads with the rights of its owner, whom RLS does not stop: the policies of the tables do not count
 --                    there. The last column names the table and the owner; for a function only the owner. Read first the functions that
 --                    say `does not look at who asks`: neither their code nor the functions that they call use `current_setting`, which
---                    `auth.uid()` does, or `session_user`, so they do the same for everybody who can execute them. A parameter with the
---                    user does not count: whoever calls writes it. The rest is right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
+--                    `auth.uid()` does, or `session_user`, so they do the same for everybody who can execute them, unless a view
+--                    that they read looks at who asks. A parameter with the user does not count: whoever calls writes it.
+--                    The rest is right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
 --                    PostgreSQL 15 on; a materialized view cannot have that, and a rule that writes does
 --                    not obey it: there, revoke the privilege.
 --   user metadata    the condition, or a function that it calls, reads `user_metadata` or `raw_user_meta_data`. In Supabase Auth the user
@@ -80,10 +81,11 @@ with recursive conditions as (
   from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relrowsecurity and (r.rolsuper or r.rolbypassrls or not c.relforcerowsecurity and pg_has_role(r.oid, c.relowner, 'usage'))
 ), code as materialized (
-  select oid, lower(proname) as name, prosecdef, case prosrc when '' then pg_get_functiondef(oid) else prosrc end as src from pg_proc
+  select oid, lower(proname) as name, prosecdef, case prosrc when '' then regexp_replace(pg_get_functiondef(oid), '^.*?\n(?=BEGIN ATOMIC|RETURN )', '') else prosrc end as src from pg_proc
   where prokind in ('f', 'p') and pronamespace not in ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
 ), calls as materialized (
-  select distinct oid, name, lower(m[1]) as calls from code cross join lateral regexp_matches(src, '([[:alnum:]_$]+)"?\s*\(', 'g') m
+  select distinct oid, name, lower(coalesce(m[1], m[2])::name::text) as calls
+  from code cross join lateral regexp_matches(src, '(?:"([^"]+)"|([^][[:space:]"''().,;:=<>+*/|!%^&~@#?`{}-]+))\s*\(', 'g') m
 ), knows as (
   -- Functions that read who asks, or that call one that does. CURRENT_USER is no help: in a SECURITY DEFINER function it is the owner.
   select oid, name from code where src ~* '\m(current_setting|session_user)\M'

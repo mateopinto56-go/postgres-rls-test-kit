@@ -241,6 +241,11 @@ create function skip_10(who text default me()) returns bigint language sql secur
 create function skip_11() returns bigint language sql security definer as 'select count(*) from kept where "me" () is not null';
 create function skip_12() returns bigint language plpgsql security definer as 'begin return public.skip_11(); end';
 create function skip_13() returns bigint language sql security definer as 'select count(*) from kept where session_user = $$x$$';
+create function "Is mine"() returns boolean language sql stable as $$ select current_setting('app.me', true) is not null $$;
+create function dueño() returns boolean language sql stable as 'select "Is mine"()';
+create function skip_16() returns bigint language sql security definer as 'select count(*) from kept where "Is mine" ()';
+create function skip_17() returns bigint language sql security definer as 'select count(*) from kept where dueño()';
+create function skip_18(who text default me()) returns bigint language sql security definer begin atomic select count(*) from kept; end;
 revoke execute on function app.skip_6() from public; grant execute on function app.skip_6() to app_user;
 create function fine_17() returns bigint language sql as 'select count(*) from kept';
 create function fine_18() returns trigger language plpgsql security definer as 'begin return new; end';
@@ -259,12 +264,15 @@ no RLS|public|open_1||insert, select|app_anon, app_user
 no RLS|public|open_2||select|public
 skips RLS|app|skip_6()||execute|app_user|runs as OWNER, does not look at who asks
 skips RLS|public|skip_10(who text)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_18(who text)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|Skip 3||select, update|public|reads public.kept as OWNER
 skips RLS|public|skip_1||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_11()||execute|public|runs as OWNER
 skips RLS|public|skip_12()||execute|public|runs as OWNER
 skips RLS|public|skip_13()||execute|public|runs as OWNER
+skips RLS|public|skip_16()||execute|public|runs as OWNER
+skips RLS|public|skip_17()||execute|public|runs as OWNER
 skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
 skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
