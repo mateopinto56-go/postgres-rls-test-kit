@@ -197,15 +197,41 @@ create table open_2 (id int); grant select on open_2 to public;
 create table app.open_3 (id int) partition by range (id); grant select on app.open_3 to app_user;
 create table closed_1 (id int); alter table closed_1 enable row level security; grant select on closed_1 to app_user;
 create table fine_9 (id int); grant select on fine_9 to current_user;
+-- Nobody may read the row of `kept`, except through what reads with the rights of an owner that RLS does not stop.
+create table kept (id int); insert into kept values (1);
+alter table kept enable row level security; create policy fine_13 on kept using (false);
+create view skip_1 as select * from kept; grant select on skip_1 to app_user;
+create materialized view skip_2 as select * from kept; grant select on skip_2 to app_user, app_anon;
+create view "Skip 3" with (security_invoker = on) as select id from skip_1; grant select, update on "Skip 3" to public;
+create view fine_14 with (security_invoker = true) as select * from kept; grant select on fine_14, kept to app_user;
+create view fine_21 as select * from fine_14; grant select on fine_21 to app_user;
+create view skip_4 with (security_invoker = false) as select * from kept; grant select on skip_4 to app_user;
+create view fine_15 as select * from kept;
+create view fine_16 as select * from fine_9; grant select on fine_16 to app_user;
+create function skip_5(who uuid) returns bigint language sql security definer as 'select count(*) from kept';
+create function app.skip_6() returns bigint language sql security definer as 'select count(*) from kept';
+revoke execute on function app.skip_6() from public; grant execute on function app.skip_6() to app_user;
+create function fine_17() returns bigint language sql as 'select count(*) from kept';
+create function fine_18() returns trigger language plpgsql security definer as 'begin return new; end';
+create function fine_19() returns bigint language sql security definer as 'select count(*) from kept';
+revoke execute on function fine_19() from public;
+create schema hidden; create function hidden.fine_20() returns bigint language sql security definer as 'select count(*) from kept';
 -- Somebody else's function with the name of a built-in one: it must not run.
 create function planted(text, name, text) returns text language sql as $$ select 'planted' $$;
 create aggregate string_agg(name, text) (sfunc = planted, stype = text);
 SQL
-PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=20s" $PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
+PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=20s" $PSQL -d "$POL_DB" -At -f sql/policies.sql |
+  awk -F'|' -v OFS='|' -v me=" as $($PSQL -d "$POL_DB" -Atc 'select current_user')" '/^skips RLS/ { gsub(me, " as OWNER"); print; next } { print $1, $2, $3, $4, $5, $6 }' >"$WORK/policies"
 diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name what it should (< expected, > got)"; exit 1; }
 no RLS|app|open_3||select|app_user
 no RLS|public|open_1||insert, select|app_anon, app_user
 no RLS|public|open_2||select|public
+skips RLS|app|skip_6()||execute|app_user|runs as OWNER
+skips RLS|public|Skip 3||select, update|public|reads public.kept as OWNER
+skips RLS|public|skip_1||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
+skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public
@@ -226,6 +252,10 @@ all or nothing|public|t|uid_5|select|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT
+# And the list is right about them: app_user reads the row through each of the six, and not through the three that are fine.
+GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) from skip_1), (select count(*) from skip_2), (select count(*) from "Skip 3"),
+  (select count(*) from skip_4), skip_5(null), app.skip_6(), (select count(*) from fine_14), (select count(*) from fine_21), fine_17()')
+[ "$GOT" = "1|1|1|1|1|1|0|0|0" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
 drop_db "$POL_DB"
 echo "sql/policies.sql names each kind of open policy, and nothing on the example"
 

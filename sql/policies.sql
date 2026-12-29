@@ -5,6 +5,11 @@
 -- A line here is something to read, not always a mistake: a table that is public on purpose is on the list too.
 --
 --   no RLS           row level security is off, and a role that is not the owner has a privilege on the table.
+--   skips RLS        a view, a materialized view or a SECURITY DEFINER function that a role that is not the owner can use, and that
+--                    reads with the rights of its owner, whom RLS does not stop: the policies of the tables do not count
+--                    there. The last column names the table and the owner; for a function only the owner, because its code is not
+--                    read. Right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
+--                    PostgreSQL 15 on.
 --   whole role       the condition looks at the role in the claims and at no column of the row: it is met for every row, or for
 --                    none. `auth.role() = 'authenticated'` is met by anybody who has signed up. A `role` key in a json
 --                    column counts as the role too.
@@ -16,12 +21,12 @@
 --
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
--- Left out: roles that skip RLS, conditions that mention service_role, privileges on single columns, views and functions.
+-- Left out: roles that skip RLS, conditions that mention service_role, privileges on single columns, trigger functions and what extensions create.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
 begin read only;
 set local search_path = pg_catalog;
-with conditions as (
+with recursive conditions as (
   select n.nspname, c.relname, p.polname, part, expr::text as tree,
          regexp_replace(pg_get_expr(expr, p.polrelid), '\s+', ' ', 'g') as cond,
          case p.polcmd when 'r' then 'select' when 'a' then 'insert' when 'w' then 'update' when 'd' then 'delete' else 'all' end as command,
@@ -43,12 +48,24 @@ with conditions as (
          cond ~* re or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m
            where pg_get_functiondef(m[1]::oid) ~* re) as reads_role
   from conditions c cross join (values ('\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''')) claim(re)
+), reach as (
+  -- From each view, down to the tables. A view reads as its owner, or with security_invoker as whoever asks, also from inside another view.
+  select c.oid as view, c.oid as rel, null::oid as reads_as from pg_class c where c.relkind in ('v', 'm')
+  union
+  select reach.view, d.refobjid, case when lower(c.reloptions::text) ~ 'security_invoker=(true|on|yes|1|t|y)\M' then null else c.relowner end
+  from reach join pg_class c on c.oid = rel and c.relkind in ('v', 'm') join pg_rewrite w on w.ev_class = c.oid
+       join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = w.oid and d.refclassid = 'pg_class'::regclass and d.refobjid <> c.oid
+), skips as (
+  -- RLS does not stop a superuser, a role with BYPASSRLS, or the owner of the table if it is not forced.
+  select r.oid as role, r.rolname, c.oid as tbl, format('%I.%I', n.nspname, c.relname) as tblname
+  from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where c.relrowsecurity and (r.rolsuper or r.rolbypassrls or not c.relforcerowsecurity and pg_has_role(r.oid, c.relowner, 'usage'))
 ), findings as (
-  select case when reads_role and not reads_column then 2 when reads_role then 5 when cond = 'true' then 3 when not reads_column then 4 end as n,
+  select case when reads_role and not reads_column then 3 when reads_role then 6 when cond = 'true' then 4 when not reads_column then 5 end as n,
          nspname, relname, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
   from judged where roles is not null and cond <> 'false' and cond !~* 'service_role'
   union all
-  select case when c.relrowsecurity then 6 else 1 end, n.nspname, c.relname, null,
+  select case when c.relrowsecurity then 7 else 1 end, n.nspname, c.relname, null,
          string_agg(distinct lower(a.privilege_type), ', '), string_agg(distinct coalesce(r.rolname, 'public'), ', '), null
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
        cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
@@ -56,8 +73,28 @@ with conditions as (
     and a.grantee <> c.relowner and (r.oid is null or not (r.rolsuper or r.rolbypassrls))
     and (not c.relrowsecurity or not exists (select from pg_policy p where p.polrelid = c.oid))
   group by c.oid, c.relrowsecurity, n.nspname, c.relname
+  union all
+  select 2, n.nspname, c.relname, null, string_agg(distinct lower(a.privilege_type), ', '), string_agg(distinct coalesce(r.rolname, 'public'), ', '),
+         (select string_agg(distinct 'reads ' || tblname || ' as ' || rolname, ', ') from reach join skips on role = reads_as and tbl = rel where view = c.oid)
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
+  where a.grantee <> c.relowner and (r.oid is null or not (r.rolsuper or r.rolbypassrls))
+    and c.oid in (select view from reach join skips on role = reads_as and tbl = rel)
+  group by c.oid, n.nspname, c.relname
+  union all
+  select 2, n.nspname, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', null, 'execute',
+         string_agg(distinct coalesce(r.rolname, 'public'), ', '), 'runs as ' || pg_get_userbyid(p.proowner)
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee
+  where p.prosecdef and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype) and p.proowner in (select role from skips)
+    and a.grantee <> p.proowner and (r.oid is null or not (r.rolsuper or r.rolbypassrls))
+    and not exists (select from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+    -- PUBLIC may execute every new function: it counts only if somebody can use its schema.
+    and exists (select from pg_roles u where not (u.rolsuper or u.rolbypassrls) and u.oid <> p.proowner and u.rolname !~ '^pg_'
+      and has_schema_privilege(u.oid, n.oid, 'usage') and case when a.grantee = 0 then true else pg_has_role(u.oid, a.grantee, 'usage') end)
+  group by p.oid, n.nspname, p.proname, p.proowner
 )
-select (array['no RLS', 'whole role', 'every row', 'all or nothing', 'reads the role', 'nobody'])[n] as finding,
-       nspname as schema, relname as "table", polname as policy, command, roles, condition
+select (array['no RLS', 'skips RLS', 'whole role', 'every row', 'all or nothing', 'reads the role', 'nobody'])[n] as finding,
+       nspname as schema, relname as "name", polname as policy, command, roles, condition
 from findings where n is not null order by n, 2, 3, 4, condition;
 commit;
