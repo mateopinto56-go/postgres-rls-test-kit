@@ -8,6 +8,7 @@ What changed in each release, newest first. Versions follow [Semantic Versioning
 - `sql/policies.sql` lists as `same for all` a policy that only compares how long ago something happened (`now() - created_at`), and no longer takes a column called `user_metadata` in the middle of a list for the one of Supabase Auth.
 - `sql/policies.sql` no longer lists a view that reaches a table only through a function that returns its rows (`returns setof invoices`), because that function runs as whoever asks and RLS applies. If the function is `SECURITY DEFINER`, or the view is materialized, RLS does not apply and the view is still listed.
 - `sql/policies.sql` says which of the `SECURITY DEFINER` functions do not look at who asks, not even through another function, and lists them first.
+- The README has a workflow to copy that compares the list of `sql/policies.sql` with the one you accepted, so a pull request that opens a table fails.
 - New: `scripts/supabase.sh` prints the example and its checks ready for a Supabase database. CI runs it on a local Supabase project. Before, the README listed the changes to make by hand and said that we had not run them.
 - `sql/policies.sql` also lists the views, materialized views and `SECURITY DEFINER` functions that somebody else can use and that skip RLS, because they read with the rights of their owner. The column `table` is called `name` now.
 - `sql/policies.sql` lists the policies that trust `user_metadata`, also when a function that the policy calls reads it. In Supabase Auth, users change that data themselves.

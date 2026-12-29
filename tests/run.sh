@@ -108,6 +108,35 @@ MISTAKES
   if sed 's/^revoke all on tenants/revoke select, insert, update, delete on tenants/' "$WORK/supabase.sql" | $SB >"$WORK/out" 2>&1; then echo "FAIL: not noticed: TRUNCATE on a new table"; exit 1; fi
   grep -o "FAIL lint: an API role can TRUNCATE.*" "$WORK/out" || { echo "FAIL: stopped for another reason: TRUNCATE on a new table"; grep -i "error:" "$WORK/out"; exit 1; }
   if [ "$(left)" != "$BEFORE" ]; then echo "FAIL: something stayed in the database"; exit 1; fi
+  # "Keep a new one out", with the two commands of the README, in the shell of its workflow. Supabase adds a table a day to its schema
+  # `realtime`: the list has to pass tomorrow too.
+  ADMIN="$PSQL -d ${PGDATABASE:-postgres}"
+  URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+  AT="$URL"
+  if [ -n "$CLUSTER" ]; then
+    AT="-d postgres"
+    $ADMIN -c "create role dashboard_user" -c "create schema realtime" -c "create table realtime.messages (inserted_at timestamp) partition by range (inserted_at)" \
+      -c "alter table realtime.messages enable row level security"
+  else ADMIN="$ADMIN -U supabase_admin"; fi
+  day() { $ADMIN -c "create table realtime.messages_$1 partition of realtime.messages for values from ('$2') to ('$3')" -c "grant select on realtime.messages_$1 to dashboard_user"; }
+  mkdir "$WORK/supabase"
+  cp sql/policies.sql "$WORK/supabase/"
+  SAVE=$(sed -n '/> supabase\/policies.txt$/p' README.md)
+  COMPARE=$(sed -n 's/^ *- run: \(psql .*\)/\1/p' README.md)
+  for line in "$SAVE" "$COMPARE"; do
+    if [[ "$line" != psql*"$URL"* ]] || ! grep -qF -- "$line" README.es.md; then echo "FAIL: not in both README files: $line"; exit 1; fi
+  done
+  readme() { (cd "$WORK" && bash --noprofile --norc -eo pipefail -c "${1/"$URL"/$AT}"); }
+  day 2098_01_01 2098-01-01 2098-01-02
+  readme "$SAVE"
+  day 2098_01_02 2098-01-02 2098-01-03
+  readme "$COMPARE" || { echo "FAIL: the list changes when nobody touches it"; exit 1; }
+  $SB -c "create table opened_by_mistake (id int)" -c "grant select on opened_by_mistake to anon"
+  if readme "$COMPARE" >"$WORK/out"; then echo "FAIL: a new open table goes unnoticed"; exit 1; fi
+  grep "^> no RLS|public|opened_by_mistake|" "$WORK/out" || { echo "FAIL: the comparison does not name the new table"; cat "$WORK/out"; exit 1; }
+  $SB -c "drop table opened_by_mistake"
+  $ADMIN -c "drop table realtime.messages_2098_01_01, realtime.messages_2098_01_02"
+  if (AT="-d no_such_database"; readme "$COMPARE") >/dev/null 2>&1; then echo "FAIL: the comparison passes without a database"; exit 1; fi
   echo "ALL SUPABASE CHECKS PASSED"
   exit 0
 fi
@@ -328,6 +357,12 @@ GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) 
   (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22), (select count(*) from fine_28),
   (select count(*) from skip_19), (select count(*) from skip_20), (select count(*) from skip_21), (select count(*) from skip_22)')
 [ "$GOT" = "1|1|1|1|1|1|0|0|0|1|1|0|0|1|1|1|1" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
+# The comparison of the README, "Keep a new one out": the same list passes, and one more open policy is a line with ">".
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql >"$WORK/accepted"
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" - || { echo "FAIL: sql/policies.sql gives another list the second time"; exit 1; }
+$PSQL -d "$POL_DB" -c "create policy new_1 on t for select using (true)"
+GOT=$($PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" -) && { echo "FAIL: a new open policy goes unnoticed"; exit 1; }
+[ "$(grep '^[<>]' <<<"$GOT")" = "> every row|public|t|new_1|select|public|using (true)" ] || { echo "FAIL: the comparison does not name the new policy: $GOT"; exit 1; }
 drop_db "$POL_DB"
 echo "sql/policies.sql names each kind of open policy, and nothing on the example"
 
