@@ -173,6 +173,9 @@ create policy meta_1 on t for select using (id::text = app.jwt() -> 'user_metada
 create policy meta_2 on t for select using ((app.jwt() -> 'user_metadata' ->> 'role') = 'service_role');
 create policy meta_3 on t for delete using (app.boss());
 create policy meta_4 on t for insert with check (exists (select from accounts a where a.id = app.uid() and a.raw_user_meta_data ->> 'plan' = 'pro'));
+create policy meta_5 on t for select using (id::text = 'x' or app.jwt() @> '{"user_metadata": {"team": "a"}}');
+create policy meta_6 on t for select using (id::text = 'x' or app.jwt() @@ '$.user_metadata.team == "a"');
+create policy fine_30 on t for select using (id::text = 'x' or app.jwt() @> '{"app_metadata": {"team": "a"}}');
 create policy fine_23 on t for select using (id::text = app.jwt() -> 'app_metadata' ->> 'team');
 create policy fine_24 on t as restrictive for select using (app.jwt() -> 'user_metadata' ->> 'team' is not null);
 create policy true_1 on t for select to app_anon using (true);
@@ -188,6 +191,9 @@ create policy half_2 on t for update using (app.signed_in()) with check (owner_i
 create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
 create policy same_3 on t using (id = 1 and lower(owner_id::text) like 'a%');
 create policy same_4 on t for update using (owner_id = app.uid()) with check (id in (1, 2) and now() < '2030-01-01');
+create policy same_5 on t for delete using (id = 1 and now() > '2020-01-01'::timestamptz + interval '1 day' and to_char(now(), 'YYYY') > '2020');
+create policy same_6 on t for delete using (id = 1 and current_date > '2020-01-01' and localtimestamp > '2020-01-01');
+create policy fine_31 on t for delete using (id = 1 and session_user = 'x');
 create policy fine_25 on t for select using (id = 1);
 create policy fine_26 on t for delete using (owner_id::text = current_user);
 create policy fine_27 on t for delete using (id = 1 and owner_id::text = current_setting('app.owner', true));
@@ -259,6 +265,8 @@ user metadata|public|t|meta_1|select|public
 user metadata|public|t|meta_2|select|public
 user metadata|public|t|meta_3|delete|public
 user metadata|public|t|meta_4|insert|public
+user metadata|public|t|meta_5|select|public
+user metadata|public|t|meta_6|select|public
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public
@@ -280,6 +288,8 @@ same for all|public|Odd names|same_1|delete|app_user
 same for all|public|Odd names|same_2|insert|public
 same for all|public|t|same_3|all|public
 same for all|public|t|same_4|update|public
+same for all|public|t|same_5|delete|public
+same for all|public|t|same_6|delete|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT

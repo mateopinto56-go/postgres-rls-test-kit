@@ -29,7 +29,9 @@
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
 -- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions,
--- functions that extensions create, what a view reads only through a function, and views on a table without RLS.
+-- functions that extensions create, what a view reads only through a function, what a function reads only through another one,
+-- and views on a table without RLS. A subquery, `concat` or a function of yours that is not immutable counts as looking at who asks, even if
+-- it does not: such a policy is not listed as `same for all`.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
 begin read only;
@@ -54,10 +56,11 @@ with recursive conditions as (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
-         -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. The clock does not know.
-         tree ~ '\{(SUBLINK|SQLVALUEFUNCTION) ' or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m join pg_proc p on p.oid = m[1]::oid
-           where p.provolatile <> 'i' and p.oid not in ('now()'::regprocedure, 'statement_timestamp()'::regprocedure, 'clock_timestamp()'::regprocedure)) as knows_who,
-         code ~* '''user_metadata''|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
+         -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. Dates and the clock do not know.
+         tree ~ '\{SUBLINK |\{SQLVALUEFUNCTION :op (9|1\d) ' or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m join pg_proc p on p.oid = m[1]::oid
+           where p.provolatile <> 'i' and not (p.pronamespace = 'pg_catalog'::regnamespace
+             and p.proargtypes::oid[] || p.prorettype && '{date,time,timetz,timestamp,timestamptz}'::regtype[]::oid[])) as knows_who,
+         code ~* '''user_metadata''|"user_metadata"|[$][.]user_metadata\M|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
   from conditions c cross join lateral (  -- what the condition says, and the functions that it calls
     select concat_ws(' ', cond, string_agg(distinct pg_get_functiondef(m[1]::oid), ' ')) from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m) called(code)
 ), reach as (
