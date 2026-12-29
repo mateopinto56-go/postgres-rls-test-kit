@@ -2,18 +2,16 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## [v0.4.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.4.0) - 2027-01-19
 
-- `sql/policies.sql` cut the name of a function and its parameters at 63 characters, so two versions of the same function could look the same. Now it shows all of it.
-- `sql/policies.sql` lists as `same for all` a policy that only compares how long ago something happened (`now() - created_at`), and no longer takes a column called `user_metadata` in the middle of a list for the one of Supabase Auth.
-- `sql/policies.sql` no longer lists a view that reaches a table only through a function that returns its rows (`returns setof invoices`), because that function runs as whoever asks and RLS applies. If the function is `SECURITY DEFINER`, or the view is materialized, RLS does not apply and the view is still listed.
-- `sql/policies.sql` says which of the `SECURITY DEFINER` functions do not look at who asks, not even through another function, and lists them first.
-- The README has a workflow to copy that compares the list of `sql/policies.sql` with the one you accepted, so a pull request that opens a table fails.
+`sql/policies.sql` finds three more kinds of hole, and the README has a workflow that stops a pull request that opens a new one. If a program of yours reads the list: the column `table` is called `name` now, and `finding` has three new values, `skips RLS`, `user metadata` and `same for all`.
+
+- `skips RLS`: the views, materialized views and `SECURITY DEFINER` functions that somebody else can use and that skip RLS, because they read with the rights of their owner. It says which of the functions do not look at who asks, not even through another function, and lists them first.
+- `user metadata`: the policies that trust `user_metadata`, also when a function that the policy calls reads it. In Supabase Auth, users change that data themselves.
+- `same for all`: the policies to write that look at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`.
+- The README has a workflow to copy that compares the list with the one you accepted, so a pull request that opens a table fails.
 - New: `scripts/supabase.sh` prints the example and its checks ready for a Supabase database. CI runs it on a local Supabase project. Before, the README listed the changes to make by hand and said that we had not run them.
-- `sql/policies.sql` also lists the views, materialized views and `SECURITY DEFINER` functions that somebody else can use and that skip RLS, because they read with the rights of their owner. The column `table` is called `name` now.
-- `sql/policies.sql` lists the policies that trust `user_metadata`, also when a function that the policy calls reads it. In Supabase Auth, users change that data themselves.
-- `sql/policies.sql` lists the policies to write that look at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`, as `same for all`.
-- `sql/policies.sql` could take many seconds on a policy with dozens of subqueries (13 with 60 of them, on our machine). Now it takes less than one.
+- `sql/policies.sql` could take many seconds on a policy with dozens of subqueries. Now it takes less than one.
 - Its header says to run it alone: it ends with a commit, which would also commit a transaction of yours that was open.
 - When `tests/run.sh` ends, it stops its own server before doing anything else. Before, a run cut short by a time limit could leave that server running.
 

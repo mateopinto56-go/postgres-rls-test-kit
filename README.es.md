@@ -20,6 +20,8 @@ Eso corre sobre un ejemplo con datos inventados, no sobre tu base de datos. Para
 psql -X -q -d DB -f sql/policies.sql
 ```
 
+En Supabase no necesitas nada más: pega [el archivo](sql/policies.sql) en el [editor SQL](https://supabase.com/dashboard/project/_/sql/new) de tu proyecto y ejecútalo.
+
 Lista las tablas sin RLS a las que llega alguien más; las vistas y las funciones `SECURITY DEFINER` que se saltan las políticas porque leen como su dueño, primero las funciones que ni miran quién pregunta; las políticas que se fían de `user_metadata`, que los usuarios de Supabase Auth [pueden cambiar](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); las políticas de escritura que no miran quién pregunta; y las políticas cuya condición no mira ninguna columna de la fila, así que quien la cumple llega a todas las filas. En una base de datos con cuatro errores:
 
 ```text
