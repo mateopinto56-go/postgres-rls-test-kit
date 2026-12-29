@@ -7,8 +7,10 @@
 --   no RLS           row level security is off, and a role that is not the owner has a privilege on the table.
 --   skips RLS        a view, a materialized view or a SECURITY DEFINER function that a role that is not the owner can use, and that
 --                    reads with the rights of its owner, whom RLS does not stop: the policies of the tables do not count
---                    there. The last column names the table and the owner; for a function only the owner, because its code is not
---                    read. Right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
+--                    there. The last column names the table and the owner; for a function only the owner. Read first the functions that
+--                    say `does not look at who asks`: neither their code nor the functions that they call use `current_setting`, which
+--                    `auth.uid()` does, or `session_user`, so they do the same for everybody who can execute them. A parameter with the
+--                    user does not count: whoever calls writes it. The rest is right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
 --                    PostgreSQL 15 on; a materialized view cannot have that, and a rule that writes does
 --                    not obey it: there, revoke the privilege.
 --   user metadata    the condition, or a function that it calls, reads `user_metadata` or `raw_user_meta_data`. In Supabase Auth the user
@@ -77,6 +79,16 @@ with recursive conditions as (
   select r.oid as role, r.rolname, c.oid as tbl, format('%I.%I', n.nspname, c.relname) as tblname
   from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relrowsecurity and (r.rolsuper or r.rolbypassrls or not c.relforcerowsecurity and pg_has_role(r.oid, c.relowner, 'usage'))
+), code as materialized (
+  select oid, lower(proname) as name, prosecdef, case prosrc when '' then pg_get_functiondef(oid) else prosrc end as src from pg_proc
+  where prokind in ('f', 'p') and pronamespace not in ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
+), calls as materialized (
+  select distinct oid, name, lower(m[1]) as calls from code cross join lateral regexp_matches(src, '([[:alnum:]_$]+)"?\s*\(', 'g') m
+), knows as (
+  -- Functions that read who asks, or that call one that does. CURRENT_USER is no help: in a SECURITY DEFINER function it is the owner.
+  select oid, name from code where src ~* '\m(current_setting|session_user)\M'
+  union
+  select c.oid, c.name from knows k join calls c on c.calls = k.name
 ), findings as (
   select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 8 when cond = 'true' then 5 when not reads_column then 6
            when command <> 'select' and not knows_who then 7 end as n,
@@ -101,7 +113,7 @@ with recursive conditions as (
   group by c.oid, n.nspname, c.relname
   union all
   select 2, n.nspname, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', null, 'execute',
-         string_agg(distinct coalesce(r.rolname, 'public'), ', '), 'runs as ' || pg_get_userbyid(p.proowner)
+         string_agg(distinct coalesce(r.rolname, 'public'), ', '), 'runs as ' || pg_get_userbyid(p.proowner) || case when p.oid in (select oid from knows) then '' else ', does not look at who asks' end
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a left join pg_roles r on r.oid = a.grantee
   where p.prosecdef and p.prorettype not in ('trigger'::regtype, 'event_trigger'::regtype) and p.proowner in (select role from skips)
@@ -114,5 +126,5 @@ with recursive conditions as (
 )
 select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'same for all', 'reads the role', 'nobody'])[n] as finding,
        nspname as schema, relname as "name", polname as policy, command, roles, condition
-from findings where n is not null order by n, 2, 3, 4, condition;
+from findings where n is not null order by n, condition !~ 'who asks$', 2, 3, 4, condition;
 commit;

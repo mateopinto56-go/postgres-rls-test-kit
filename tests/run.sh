@@ -236,6 +236,11 @@ create view fine_15 as select * from kept; grant trigger, references on fine_15 
 create view fine_16 as select * from fine_9; grant select on fine_16 to app_user;
 create function skip_5(who uuid) returns bigint language sql security definer as 'select count(*) from kept';
 create function app.skip_6() returns bigint language sql security definer as 'select count(*) from kept';
+create function me() returns text language sql stable as $$ select current_setting('app.me', true) $$;
+create function skip_10(who text default me()) returns bigint language sql security definer as 'select count(*) from kept where who = current_user';
+create function skip_11() returns bigint language sql security definer as 'select count(*) from kept where "me" () is not null';
+create function skip_12() returns bigint language plpgsql security definer as 'begin return public.skip_11(); end';
+create function skip_13() returns bigint language sql security definer as 'select count(*) from kept where session_user = $$x$$';
 revoke execute on function app.skip_6() from public; grant execute on function app.skip_6() to app_user;
 create function fine_17() returns bigint language sql as 'select count(*) from kept';
 create function fine_18() returns trigger language plpgsql security definer as 'begin return new; end';
@@ -252,12 +257,16 @@ diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name 
 no RLS|app|open_3||select|app_user
 no RLS|public|open_1||insert, select|app_anon, app_user
 no RLS|public|open_2||select|public
-skips RLS|app|skip_6()||execute|app_user|runs as OWNER
+skips RLS|app|skip_6()||execute|app_user|runs as OWNER, does not look at who asks
+skips RLS|public|skip_10(who text)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER, does not look at who asks
 skips RLS|public|Skip 3||select, update|public|reads public.kept as OWNER
 skips RLS|public|skip_1||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_11()||execute|public|runs as OWNER
+skips RLS|public|skip_12()||execute|public|runs as OWNER
+skips RLS|public|skip_13()||execute|public|runs as OWNER
 skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
 skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
-skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_9||insert, select|app_user|reads public.kept as OWNER
