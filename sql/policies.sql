@@ -26,7 +26,8 @@
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
 -- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions,
--- functions that extensions create, what a view reads only through a function, and views on a table without RLS.
+-- functions that extensions create, what a view reads only through a function, what a function reads only through another one,
+-- and views on a table without RLS.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
 begin read only;
@@ -51,7 +52,7 @@ with recursive conditions as (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
-         code ~* '''user_metadata''|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
+         code ~* '''user_metadata''|"user_metadata"|[$][.]user_metadata\M|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
   from conditions c cross join lateral (  -- what the condition says, and the functions that it calls
     select concat_ws(' ', cond, string_agg(distinct pg_get_functiondef(m[1]::oid), ' ')) from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m) called(code)
 ), reach as (

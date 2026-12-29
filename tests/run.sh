@@ -173,6 +173,9 @@ create policy meta_1 on t for select using (id::text = app.jwt() -> 'user_metada
 create policy meta_2 on t for select using ((app.jwt() -> 'user_metadata' ->> 'role') = 'service_role');
 create policy meta_3 on t for delete using (app.boss());
 create policy meta_4 on t for insert with check (exists (select from accounts a where a.id = app.uid() and a.raw_user_meta_data ->> 'plan' = 'pro'));
+create policy meta_5 on t for select using (id::text = 'x' or app.jwt() @> '{"user_metadata": {"team": "a"}}');
+create policy meta_6 on t for select using (id::text = 'x' or app.jwt() @@ '$.user_metadata.team == "a"');
+create policy fine_30 on t for select using (id::text = 'x' or app.jwt() @> '{"app_metadata": {"team": "a"}}');
 create policy fine_23 on t for select using (id::text = app.jwt() -> 'app_metadata' ->> 'team');
 create policy fine_24 on t as restrictive for select using (app.jwt() -> 'user_metadata' ->> 'team' is not null);
 create policy true_1 on t for select to app_anon using (true);
@@ -252,6 +255,8 @@ user metadata|public|t|meta_1|select|public
 user metadata|public|t|meta_2|select|public
 user metadata|public|t|meta_3|delete|public
 user metadata|public|t|meta_4|insert|public
+user metadata|public|t|meta_5|select|public
+user metadata|public|t|meta_6|select|public
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public
