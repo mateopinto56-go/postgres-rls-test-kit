@@ -267,7 +267,9 @@ create view fine_16 as select * from fine_9; grant select on fine_16 to app_user
 create function rows_of_kept() returns setof kept language sql stable as 'select * from public.kept'; create view fine_28 as select * from rows_of_kept(); grant select on fine_28 to app_user;
 create materialized view skip_19 as select * from rows_of_kept(); create view skip_20 as select * from skip_19; grant select on skip_19, skip_20 to app_user;
 create schema closed; create function closed.all_kept() returns setof kept language sql stable security definer as 'select * from public.kept';
+create function closed.no_kept() returns setof kept language sql stable security definer as 'select * from public.kept'; alter function closed.no_kept() owner to app_user;
 create view skip_21 as select * from closed.all_kept(); create view skip_22 as select * from skip_21; grant select on skip_21, skip_22 to app_user;
+create view skip_23 as select * from closed.no_kept() union all select * from closed.all_kept(); grant select on skip_23 to app_user;
 create function skip_5(who uuid) returns bigint language sql security definer as 'select count(*) from kept';
 create function skip_15(the_first_parameter uuid, the_second_parameter uuid, the_third_parameter uuid) returns bigint language sql security definer as 'select count(*) from kept';
 create function app.skip_6() returns bigint language sql security definer as 'select count(*) from kept';
@@ -314,6 +316,7 @@ skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
 skips RLS|public|skip_20||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_21||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_22||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_23||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER

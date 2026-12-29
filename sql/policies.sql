@@ -10,7 +10,8 @@
 --                    there. The last column names the table and the owner; for a function only the owner. Read first the functions that
 --                    say `does not look at who asks`: neither their code nor the functions that they call use `current_setting`, which
 --                    `auth.uid()` does, or `session_user`, so they do the same for everybody who can execute them, unless a view
---                    that they read looks at who asks. A parameter with the user does not count: whoever calls writes it.
+--                    that they read, or a default or a trigger of a table that they write, looks at who asks. A parameter with
+--                    the user does not count: whoever calls writes it.
 --                    The rest is right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
 --                    PostgreSQL 15 on; a materialized view cannot have that, and a rule that writes does
 --                    not obey it: there, revoke the privilege.
@@ -75,7 +76,8 @@ with recursive conditions as (
   select reach.view, d.refobjid,
          case when position(':rtekind 0 :relid ' || d.refobjid || ' ' in w.ev_action::text) = 0 then  -- not in its FROM: a function that returns rows of the table
                 coalesce((select p.proowner from pg_depend f join pg_proc p on p.oid = f.refobjid join pg_class t on t.reltype = p.prorettype
-                  where f.classid = 'pg_rewrite'::regclass and f.objid = w.oid and f.refclassid = 'pg_proc'::regclass and p.prosecdef and t.oid = d.refobjid limit 1), asker)
+                  where f.classid = 'pg_rewrite'::regclass and f.objid = w.oid and f.refclassid = 'pg_proc'::regclass and p.prosecdef and t.oid = d.refobjid
+                  order by exists (select from skips s where s.role = p.proowner and s.tbl = t.oid) desc limit 1), asker)
               when lower(c.reloptions::text) ~ 'security_invoker=(t(r|ru|rue)?|y(e|es)?|on|1)\M' and w.ev_type = '1' then asks else c.relowner end, asker
   from reach join pg_class c on c.oid = rel and c.relkind in ('v', 'm') join pg_rewrite w on w.ev_class = c.oid
        join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = w.oid and d.refclassid = 'pg_class'::regclass and d.refobjid <> c.oid
