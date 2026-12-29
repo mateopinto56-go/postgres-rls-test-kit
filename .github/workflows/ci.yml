@@ -30,6 +30,23 @@ jobs:
       - run: bash tests/language.sh
       - run: env -u PGHOST bash tests/run.sh # no server given, and initdb outside the PATH: a first run on Ubuntu
 
+  supabase:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 3.8.0
+      - run: supabase init && supabase db start
+        working-directory: ${{ runner.temp }}
+      - run: bash tests/run.sh --supabase
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 54322
+          PGUSER: postgres
+          PGPASSWORD: postgres
+
   macos:
     runs-on: macos-26-intel # twice in one day GitHub had no Apple silicon machine free and cancelled the job
     timeout-minutes: 15 # it takes three; once GitHub lost the machine and it hung for 45

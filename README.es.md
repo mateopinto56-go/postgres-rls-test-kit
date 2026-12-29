@@ -65,7 +65,17 @@ Prueba `UPDATE` y `DELETE` sin `WHERE`, como hace `as_everyone` (deshace cada se
 
 ## Uso con Supabase
 
-Sustituye el cuerpo de `app.uid()` por `auth.uid()` (y toma las claims de inquilino y rol de `auth.jwt()`), usa el rol `authenticated` en lugar de `app_user` y `SET LOCAL ROLE authenticated` en los ayudantes. Casi todas las aserciones de `sql/tests.sql` llevan además el rol como argumento, y `t.as_changes` lo tiene dentro: cambia ahí `'app_user'` por `'authenticated'` y `'app_anon'` por `'anon'`. Los proyectos de Supabase pueden conceder todos los permisos de las tablas nuevas de `public` a `anon` y `authenticated` ([permisos por defecto](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), y entonces falla la comprobación de que `users` no se puede modificar. En `sql/schema.sql`, después de los `create table` y antes de los `grant`, añade `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. No hemos ejecutado estos pasos en un proyecto de Supabase.
+En un proyecto local (`supabase start`) o en otro que no esté en producción:
+
+```sh
+bash scripts/supabase.sh | psql -X -q -o /dev/null postgresql://postgres:postgres@127.0.0.1:54322/postgres
+```
+
+Ejecuta el ejemplo y sus 84 comprobaciones con los roles y el `auth.uid()` de Supabase, y termina con `ALL RLS TESTS PASSED`. Es una sola transacción que se deshace, así que no queda nada en el proyecto. Usa uno sin tablas tuyas: si hay una llamada `tenants`, `users`, `projects` o `tasks`, o un esquema `app` o `t`, se para, y las comprobaciones miran todas las tablas de `public`.
+
+Para tu propio esquema, guarda el archivo (`bash scripts/supabase.sh > supabase-tests.sql`), pon tus tablas y políticas donde el ejemplo tiene las suyas y sigue [Prueba tu propio esquema](#prueba-tu-propio-esquema). `t.set_claims` escribe el token: si el tuyo lleva el inquilino en otro sitio, como `app_metadata`, cámbialo ahí.
+
+**Las tablas nuevas traen `TRUNCATE`.** Supabase está [cambiando](https://supabase.com/changelog/45329) lo que `anon` y `authenticated` pueden hacer con una tabla nueva de `public`: antes, leerla y escribirla; después, nada de eso hasta que lo concedas. En los dos casos [conservan `truncate`](https://supabase.com/docs/guides/api/securing-your-api#default-privileges), y RLS no se aplica ahí. La Data API no lo usa; una función de la base que se ejecute como uno de ellos sí puede. La última comprobación falla si lo encuentra, y el ejemplo lo retira con `revoke all`.
 
 ## Límites
 

@@ -65,7 +65,17 @@ Test `UPDATE` and `DELETE` without a `WHERE`, as `as_everyone` does (it undoes e
 
 ## Using it with Supabase
 
-Replace the body of `app.uid()` with `auth.uid()` (and keep the tenant and role claims from `auth.jwt()`), use the `authenticated` role instead of `app_user`, and `SET LOCAL ROLE authenticated` in the helpers. Most assertions in `sql/tests.sql` also name the role as an argument, and `t.as_changes` has it inside: change `'app_user'` to `'authenticated'` and `'app_anon'` to `'anon'` there. Supabase projects can grant every privilege on new `public` tables to `anon` and `authenticated` ([default privileges](https://supabase.com/docs/guides/api/securing-your-api#default-privileges)), and then the check that `users` cannot be modified fails. In `sql/schema.sql`, after the `create table` statements and before the `grant` ones, add `revoke all on table tenants, users, projects, tasks from anon, authenticated;`. We have not run these steps on a Supabase project.
+On a local project (`supabase start`) or any other that is not live:
+
+```sh
+bash scripts/supabase.sh | psql -X -q -o /dev/null postgresql://postgres:postgres@127.0.0.1:54322/postgres
+```
+
+That runs the example and its 84 checks with Supabase's roles and `auth.uid()`, and ends with `ALL RLS TESTS PASSED`. It is one transaction that is undone, so nothing stays in the project. Use a project without tables of yours: one called `tenants`, `users`, `projects` or `tasks`, or a schema called `app` or `t`, stops it, and the checks look at every table in `public`.
+
+For your own schema, save the file (`bash scripts/supabase.sh > supabase-tests.sql`), put your tables and policies where the example has its own, and follow [Test your own schema](#test-your-own-schema). `t.set_claims` writes the token: if yours keeps the tenant somewhere else, such as in `app_metadata`, change it there.
+
+**New tables come with `TRUNCATE`.** Supabase is [changing](https://supabase.com/changelog/45329) what `anon` and `authenticated` may do with a new table in `public`: before, read and write it; after, neither until you grant it. In both cases they [keep `truncate`](https://supabase.com/docs/guides/api/securing-your-api#default-privileges), and RLS does not apply to it. The Data API does not use it; a database function that runs as one of them can. The last check fails on it, and the example takes it back with `revoke all`.
 
 ## Limits
 
