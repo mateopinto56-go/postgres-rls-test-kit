@@ -158,6 +158,8 @@ create function app.jwt() returns jsonb language sql stable as $$ select nullif(
 create function app.role() returns text language sql stable as $$ select app.jwt() ->> 'role' $$;
 create function app.signed_in() returns boolean language sql stable as $$ select app.role() = 'app_user' $$;
 create function app.has_role(uuid, text) returns boolean language sql stable as $$ select false $$;
+create function app.boss() returns boolean language sql stable as $$ select app.jwt() #>> '{user_metadata,role}' = 'boss' $$;
+create table accounts (id uuid, raw_user_meta_data jsonb);
 create table t (id int, owner_id uuid);
 alter table t enable row level security;
 create policy role_1 on t for select using (app.role() = 'app_user');
@@ -167,6 +169,12 @@ create policy role_4 on t for insert with check (app.role() = 'app_user');
 create policy role_5 on t for delete using (app.signed_in());
 create policy role_6 on t for select using (current_setting('request.jwt.claims', true)::json ->> 'role' = 'app_user');
 create policy role_7 on t for select using (current_setting('request.jwt.claim.role', true) = 'app_user');
+create policy meta_1 on t for select using (id::text = app.jwt() -> 'user_metadata' ->> 'team');
+create policy meta_2 on t for select using ((app.jwt() -> 'user_metadata' ->> 'role') = 'service_role');
+create policy meta_3 on t for delete using (app.boss());
+create policy meta_4 on t for insert with check (exists (select from accounts a where a.id = app.uid() and a.raw_user_meta_data ->> 'plan' = 'pro'));
+create policy fine_23 on t for select using (id::text = app.jwt() -> 'app_metadata' ->> 'team');
+create policy fine_24 on t as restrictive for select using (app.jwt() -> 'user_metadata' ->> 'team' is not null);
 create policy true_1 on t for select to app_anon using (true);
 create policy true_2 on t for update to app_user using (owner_id = app.uid()) with check (true);
 create policy uid_1 on t for select to app_user using (app.uid() is not null);
@@ -237,6 +245,10 @@ skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER
 skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
 skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER
+user metadata|public|t|meta_1|select|public
+user metadata|public|t|meta_2|select|public
+user metadata|public|t|meta_3|delete|public
+user metadata|public|t|meta_4|insert|public
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public

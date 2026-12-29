@@ -10,6 +10,9 @@
 --                    there. The last column names the table and the owner; for a function only the owner, because its code is not
 --                    read. Right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
 --                    PostgreSQL 15 on; a materialized view cannot have that, so revoke the privilege.
+--   user metadata    the condition, or a function that it calls, reads `user_metadata` or `raw_user_meta_data`. In Supabase Auth the user
+--                    writes them, with `updateUser()`: whoever has signed up decides what they say. Use `app_metadata`, which only
+--                    the server writes. A json column of yours with that key counts too.
 --   whole role       the condition looks at the role in the claims and at no column of the row: it is met for every row, or for
 --                    none. `auth.role() = 'authenticated'` is met by anybody who has signed up. A `role` key in a json
 --                    column counts as the role too.
@@ -21,7 +24,7 @@
 --
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
--- Left out: roles that skip RLS, conditions that mention service_role, privileges on single columns, trigger functions, functions that extensions
+-- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions, functions that extensions
 -- create, functions that nobody else can run but a view calls, and views on a table without RLS.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
@@ -46,9 +49,10 @@ with recursive conditions as (
            ), query as materialized (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
-         cond ~* re or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m
-           where pg_get_functiondef(m[1]::oid) ~* re) as reads_role
-  from conditions c cross join (values ('\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''')) claim(re)
+         code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
+         code ~* '''user_metadata''|[{,]\s*user_metadata\s*[,}]|\mraw_user_meta_data\M' as reads_meta
+  from conditions c cross join lateral (  -- what the condition says, and the functions that it calls
+    select concat_ws(' ', cond, string_agg(distinct pg_get_functiondef(m[1]::oid), ' ')) from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m) called(code)
 ), reach as (
   -- From each view, down to the tables. A view reads as its owner, or with security_invoker as whoever asks, also from inside another view.
   -- Whoever asks is null, or the owner of the materialized view that is being filled.
@@ -64,11 +68,11 @@ with recursive conditions as (
   from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
   where c.relrowsecurity and (r.rolsuper or r.rolbypassrls or not c.relforcerowsecurity and pg_has_role(r.oid, c.relowner, 'usage'))
 ), findings as (
-  select case when reads_role and not reads_column then 3 when reads_role then 6 when cond = 'true' then 4 when not reads_column then 5 end as n,
+  select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 7 when cond = 'true' then 5 when not reads_column then 6 end as n,
          nspname, relname, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
-  from judged where roles is not null and cond <> 'false' and cond !~* 'service_role'
+  from judged where roles is not null and cond <> 'false' and (reads_meta or cond !~* 'service_role')
   union all
-  select case when c.relrowsecurity then 7 else 1 end, n.nspname, c.relname, null,
+  select case when c.relrowsecurity then 8 else 1 end, n.nspname, c.relname, null,
          string_agg(distinct lower(a.privilege_type), ', '), string_agg(distinct coalesce(r.rolname, 'public'), ', '), null
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
        cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
@@ -97,7 +101,7 @@ with recursive conditions as (
       and has_schema_privilege(u.oid, n.oid, 'usage') and case when a.grantee = 0 then true else pg_has_role(u.oid, a.grantee, 'usage') end)
   group by p.oid, n.nspname, p.proname, p.proowner
 )
-select (array['no RLS', 'skips RLS', 'whole role', 'every row', 'all or nothing', 'reads the role', 'nobody'])[n] as finding,
+select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'reads the role', 'nobody'])[n] as finding,
        nspname as schema, relname as "name", polname as policy, command, roles, condition
 from findings where n is not null order by n, 2, 3, 4, condition;
 commit;

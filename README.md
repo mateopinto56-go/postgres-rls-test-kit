@@ -20,7 +20,7 @@ That runs on an example with invented data, not on your database. For yours ther
 psql -X -q -d DB -f sql/policies.sql
 ```
 
-It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner; and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
+It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner; the policies that trust `user_metadata`, which users of Supabase Auth [can change](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
 
 ```text
     finding     | schema |   name   |  policy   | command | roles  |                  condition
