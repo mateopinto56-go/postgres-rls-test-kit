@@ -289,6 +289,12 @@ GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) 
   (select count(*) from skip_4), skip_5(null), app.skip_6(), (select count(*) from fine_14), (select count(*) from fine_21), fine_17(),
   (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22)')
 [ "$GOT" = "1|1|1|1|1|1|0|0|0|1|1|0" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
+# The comparison of the README, "Keep a new one out": the same list passes, and one more open policy is a line with ">".
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql >"$WORK/accepted"
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" - || { echo "FAIL: sql/policies.sql gives another list the second time"; exit 1; }
+$PSQL -d "$POL_DB" -c "create policy new_1 on t for select using (true)"
+GOT=$($PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" -) && { echo "FAIL: a new open policy goes unnoticed"; exit 1; }
+[ "$(grep '^[<>]' <<<"$GOT")" = "> every row|public|t|new_1|select|public|using (true)" ] || { echo "FAIL: the comparison does not name the new policy: $GOT"; exit 1; }
 drop_db "$POL_DB"
 echo "sql/policies.sql names each kind of open policy, and nothing on the example"
 

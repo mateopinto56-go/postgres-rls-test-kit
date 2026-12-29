@@ -35,6 +35,36 @@ Here anybody can read the coupons, and every invoice through the view `report`. 
 
 It only reads the catalog: it changes nothing and reads none of your rows. A line is something to read, not always a mistake, and an empty list does not mean that your policies are right. The top of [`sql/policies.sql`](sql/policies.sql) says what each finding means and what is left out.
 
+### Keep a new one out
+
+Save the list once, and let every pull request compare with it. In a project with the [Supabase CLI](https://supabase.com/docs/guides/local-development):
+
+```sh
+curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.4.0/sql/policies.sql
+supabase db start
+psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres > supabase/policies.txt
+```
+
+Read `policies.txt`: those are the lines you accept from now on. Commit both files, and this one as `.github/workflows/policies.yml`:
+
+```yaml
+name: policies
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  policies:
+    runs-on: ubuntu-latest
+    defaults: { run: { shell: bash } } # a psql that fails, fails the job
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+      - run: supabase db start
+      - run: psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | diff supabase/policies.txt -
+```
+
+A migration that opens a table then fails the check, and the line that starts with `>` says what it opens. If it is on purpose, save the list again and commit it: whoever reviews the change sees the new line. When you close something, a line with `<` asks for the same. Without Supabase, load your migrations into a PostgreSQL [service container](https://docs.github.com/actions/tutorials/use-containerized-services/create-postgresql-service-containers) instead of the second and third steps.
+
 ## What is inside
 
 - `sql/schema.sql`: the example, with four tables (tenants, users, projects, tasks). Members see their own projects and tasks, plus their tenant and all its users; admins see every row of their tenant; `app_anon` sees nothing. Identity comes from the JWT claims setting `request.jwt.claims` (the PostgREST/Supabase convention).
