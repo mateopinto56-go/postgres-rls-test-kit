@@ -42,7 +42,7 @@ Guarda la lista una vez y haz que cada pull request se compare con ella. En un p
 ```sh
 curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.4.0/sql/policies.sql
 supabase db start
-psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres > supabase/policies.txt
+psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | sed '/^no RLS|realtime|messages_20/d' > supabase/policies.txt
 ```
 
 Lee `policies.txt`: esas son las líneas que aceptas desde ahora. Guarda en el repositorio los dos archivos, y este como `.github/workflows/policies.yml`:
@@ -60,10 +60,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v3
       - run: supabase db start
-      - run: psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | diff supabase/policies.txt -
+      - run: psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | sed '/^no RLS|realtime|messages_20/d' | diff supabase/policies.txt -
 ```
 
-Una migración que abra una tabla hace fallar la comprobación, y la línea que empieza por `>` dice qué abre. Si es a propósito, guarda la lista otra vez y súbela: quien revise el cambio verá la línea nueva. Cuando cierres algo, una línea con `<` pide lo mismo. Sin Supabase, carga tus migraciones en un PostgreSQL de [service container](https://docs.github.com/actions/tutorials/use-containerized-services/create-postgresql-service-containers) en vez del segundo y el tercer paso.
+El `sed` quita las tablas que añade Supabase por su cuenta, una por cada día de los mensajes de Realtime. Una migración que abra una tabla hace fallar la comprobación, y la línea que empieza por `>` dice qué abre. Si es a propósito, ejecuta `supabase migration up`, guarda la lista otra vez y súbela: quien revise el cambio verá la línea nueva. Cuando cierres algo, una línea con `<` pide lo mismo. Sin Supabase, carga tus migraciones en un PostgreSQL de [service container](https://docs.github.com/actions/tutorials/use-containerized-services/create-postgresql-service-containers) en vez del segundo y el tercer paso.
 
 ## Qué trae
 
