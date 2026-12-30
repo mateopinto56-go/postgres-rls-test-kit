@@ -7,6 +7,7 @@ What changed in each release, newest first. Versions follow [Semantic Versioning
 `sql/policies.sql` finds policies that look right and are open anyway. If a program of yours reads the list, `finding` has a new value, `open anyway`.
 
 - `open anyway`: the condition looks at the row, but one side of an `or` does not: `tenant_id = current_tenant() or current_tenant() is null` gives every tenant's rows to a request that comes without a tenant. So do `or auth.uid() is not null`, to anybody who has signed up, and `or true`. A `coalesce(..., true)` around who asks does the same, also inside a function that the policy calls.
+- A condition that mentions `service_role` is read too when a side of its `or` is open: `auth.role() = 'service_role' or auth.uid() is not null` was not on the list.
 
 ## [v0.4.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.4.0) - 2026-12-31
 
