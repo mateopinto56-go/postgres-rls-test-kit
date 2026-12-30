@@ -25,7 +25,8 @@
 --   open anyway      the condition looks at the row, but it is an `or` with a side that does not, or a `coalesce(..., true)`. In
 --                    `tenant_id = current_tenant() or current_tenant() is null`, whoever comes without a tenant reaches the rows of
 --                    all of them. The same with `or auth.uid() is not null` and with `or true`. A function on that side is read too,
---                    but there only a `coalesce(..., true)` that compares `current_setting` with the row counts.
+--                    but there only a `coalesce(..., true)` counts, and only if it compares with `current_setting` or with a function without
+--                    arguments, such as `auth.uid()`. A line can be right: `or my_admin_role() is not null`.
 --   all or nothing   the condition looks at no column of the row: whoever meets it reaches every row. Right for
 --                    `is_admin()`, wrong for `auth.uid() is not null`.
 --   same for all     a policy to write whose condition looks at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`:
@@ -36,6 +37,8 @@
 --
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a side of an `or` that is not `true`, `... is null` or `... is not null`, such as `owner_id = auth.uid() or is_member()`: it may be right.
+-- It misses these too: `or not (auth.uid() is null)`, `or (select auth.uid() is not null)`, and an open `or` next to an `and`, such as
+-- `deleted_at is null and (tenant_id = current_tenant() or current_tenant() is null)`.
 -- Left out: roles that skip RLS, conditions that mention service_role (not when they read the user metadata or one side of an `or` is open),
 -- privileges on single columns, trigger functions, functions that extensions create, some of what a view reads through a function: one that does not
 -- return rows of the table, one whose columns it does not name (`to_jsonb(f)`, `count(*)`), or one next to the table or to another function that reads
@@ -64,7 +67,7 @@ with recursive conditions as (
            ), query as materialized (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
-         -- Each side of an OR opens the row on its own: one that compares with null and looks at no column of the row, or a plain `true`.
+         -- Each side of an OR opens the row on its own: one that compares with null and looks at no table, or a plain `true`.
          case when cond ~ ' OR ' or code ~* 'coalesce' then exists (with recursive node as materialized (
              select i, m[1] as text, m[2]::int as climbs, m[3]::oid as calls, sum(case m[1] when '}' then -1 else 1 end) over (order by i) as depth
              from regexp_matches(tree, '(?<!\\)(\{VAR [^{}]*:varlevelsup (\d+)|\{FUNCEXPR :funcid (\d+)|\{QUERY|\{BOOLEXPR :boolop or|\{NULLTEST|\{COALESCE|\{CONST :consttype 16 [^{}]*:constvalue \d+ \[[0 ]*1[0 ]*\]|\{|\})', 'g')
@@ -74,14 +77,12 @@ with recursive conditions as (
              union all
              select n.*, coalesce((select min(o.i) from node o where o.i > n.i and o.depth < n.depth), n.i)
              from side s join node n on n.i > s.i and n.i < s.closes and n.depth = s.depth + 1 and n.text <> '}' where s.text = '{BOOLEXPR :boolop or'
-           ) select from side s where i > 1 and text like '{CONST %' or i > 1 and text = '{NULLTEST' and not exists (
-               select from node v where v.i between s.i and s.closes
-                 and climbs = (select count(*) from node q where q.text = '{QUERY' and q.i between s.i and v.i and v.i < coalesce((select min(o.i) from node o where o.i > q.i and o.depth < q.depth), v.i + 1)))
+           ) select from side s where i > 1 and (text like '{CONST %' or text = '{NULLTEST' and not exists (select from node v where v.i between s.i and s.closes and climbs is not null))
              or text = '{COALESCE' and (select n.text like '{CONST %' from node n where n.i > s.i and n.i < s.closes and n.depth = s.depth + 1 and n.text <> '}' order by n.i desc limit 1)
-             and exists (select from node n join pg_proc p on p.oid = n.calls where n.i between s.i and s.closes and p.provolatile <> 'i' and (p.pronamespace <> 'pg_catalog'::regnamespace or p.proname = 'current_setting'))
-             -- A function on that side: its `coalesce(..., true)` compares who asks with something that is not a constant, and no `and` narrows it.
-             or exists (select from regexp_matches(regexp_replace(pg_get_functiondef(s.calls), '\mcurrent_setting\s*\([^()]*\)', 'who_asks', 'gi'),
-               '(\mand[\s(]*)?\mcoalesce\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*),\s*true\s*\)(?![\s)]*and\M)', 'gi') m
+             and exists (select from node n join pg_proc p on p.oid = n.calls where n.i between s.i and s.closes and p.provolatile <> 'i' and (p.pronamespace <> 'pg_catalog'::regnamespace and p.pronargs = 0 or p.proname = 'current_setting'))
+             -- A function on that side: its `coalesce(..., true)` compares who asks with something that is not a constant, and no `and` or `not` is next to it.
+             or exists (select from regexp_matches(regexp_replace(regexp_replace(pg_get_functiondef(s.calls), '--[^\n]*', '', 'g'),
+               '\mcurrent_setting\s*\([^()]*\)|[\w.]+(?<!now|timestamp|random|uuid)\(\)', 'who_asks', 'gi'), '(\m(?:and|not)[\s(]*)?\mcoalesce\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*),\s*true\s*\)(?![\s)]*and\M)', 'gi') m
                where m[1] is null and m[2] ~ 'who_asks' and m[2] ~* '=|distinct from' and m[2] !~* '[=>]\s*(''|true\M|false\M)')
            ) end as open_side,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
