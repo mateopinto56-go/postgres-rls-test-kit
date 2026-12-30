@@ -10,8 +10,8 @@
 --                    there. The last column names the table and the owner; for a function only the owner. Read first the functions that
 --                    say `does not look at who asks`: neither their code nor the functions that they call use `current_setting`, which
 --                    `auth.uid()` does, or `session_user`, so they do the same for everybody who can execute them, unless a view
---                    that they read, or a default or a trigger of a table that they write, looks at who asks. A parameter with
---                    the user does not count: whoever calls writes it.
+--                    that they read, a default or a trigger of a table that they write, or a policy that does stop the
+--                    owner looks at who asks. A parameter with the user does not count: whoever calls writes it.
 --                    The rest is right when it filters the rows itself. If not, `alter view v set (security_invoker = true)` from
 --                    PostgreSQL 15 on; a materialized view cannot have that, and a rule that writes does
 --                    not obey it: there, revoke the privilege.
@@ -33,8 +33,9 @@
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
 -- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions,
--- functions that extensions create, what a view reads through a function that does not return rows of the table, what a function reads only through another one,
--- and views on a table without RLS. A subquery, `concat` or a function of yours that is not immutable counts as looking at who asks, even if
+-- functions that extensions create, some of what a view reads through a function: one that does not return rows of the table, one whose columns
+-- it does not name (`to_jsonb(f)`, `count(*)`), or one next to the table or to another function that reads it; what a function reads only through
+-- another one, and views on a table without RLS. A subquery, `concat` or a function of yours that is not immutable counts as looking at who asks, even if
 -- it does not: such a policy is not listed as `same for all`.
 -- Restrictive policies are not listed or subtracted, so one of yours may already close a line of this list.
 -- Built-in functions only: somebody may have created one in `public` with the same name. It ends with the transaction.
