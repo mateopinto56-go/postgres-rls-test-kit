@@ -239,6 +239,7 @@ create policy fine_11 on t using (exists (select from projects p where p.owner_i
 create function app.team() returns int language sql stable as $$ select nullif(current_setting('app.team', true), '')::int $$;
 create function app.sees(int) returns boolean language sql stable as $$ select coalesce(nullif(current_setting('app.team', true), '')::int = $1, true) $$;
 create function app.sees_2(int) returns boolean language sql stable as $$ select coalesce(nullif(current_setting('app.team', true), '')::int = $1, false) $$;
+create function app.sees_3(int) returns boolean language sql stable as $$ select $1 = app.team() and coalesce(nullif(current_setting('app.on', true), '')::boolean, true) $$;
 create policy side_1 on t using (id = app.team() or app.team() is null);
 create policy side_2 on t for select using ((select app.uid()) is not null or owner_id = app.uid());
 create policy side_3 on t for select using (owner_id = app.uid() or true);
@@ -255,6 +256,9 @@ create policy fine_37 on t for select using (id = app.team() or (select p.owner_
 create policy fine_38 on t for select using (owner_id = app.uid() or coalesce(id > 0, true));
 create policy fine_39 on t for select using (app.sees_2(id));
 create policy fine_40 on t for select using (id::text = '{NULLTEST' or owner_id = app.uid());
+create policy fine_41 on t for select using (id = app.team() and coalesce(nullif(current_setting('app.on', true), '')::boolean, true));
+create policy fine_42 on t for select using (app.sees_3(id));
+create policy fine_43 on t for select using (owner_id = app.uid() and app.sees(id));
 create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row level security;
 -- A long condition: it has to be read in a moment, see statement_timeout below.
 do $$ begin execute 'create policy fine_12 on t for select using ('
