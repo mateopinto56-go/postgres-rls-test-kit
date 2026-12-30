@@ -37,7 +37,7 @@ Here anybody can read the coupons, and every invoice through the view `report`. 
 
 It only reads the catalog: it changes nothing and reads none of your rows. A line is something to read, not always a mistake, and an empty list does not mean that your policies are right. The top of [`sql/policies.sql`](sql/policies.sql) says what each finding means and what is left out.
 
-We tried it on 327 public projects. We loaded into an empty database what we could of the migrations of each one, put made-up rows in its tables, and tried to see, change, delete and add them as a visitor and as somebody who had just signed up. 9,746 of those attempts worked, and the list names the table and the command of 9,523, 98%. Most of the rest are views on a table without RLS, and rows that a column of theirs makes public, such as `is_published = true`.
+We tried it on 327 public projects. We loaded into an empty database what we could of the migrations of each one, put made-up rows in its tables, and tried to see, change, delete and add them as a visitor and as somebody who had just signed up. 9,746 of those attempts worked, and the list names the table and the command of 9,523, 98%. Most of the rest are rows that a column of theirs makes public, such as `is_published = true`, and views that read with the rights of whoever asks, on a table that is on the list.
 
 ### Keep a new one out
 
