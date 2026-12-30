@@ -22,7 +22,7 @@ psql -X -q -d DB -f sql/policies.sql
 
 In Supabase you need nothing else: paste [the file](sql/policies.sql) into the [SQL Editor](https://supabase.com/dashboard/project/_/sql/new) of your project and run it.
 
-It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner, first the functions that do not even look at who asks; the policies that trust `user_metadata`, which users of Supabase Auth [can change](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); the policies to write that do not look at who asks; and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
+It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner, first the functions that do not even look at who asks; the policies that trust `user_metadata`, which users of Supabase Auth [can change](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); the policies to write that do not look at who asks; the ones that open every row to whoever comes without an identity, such as `tenant_id = current_tenant() or current_tenant() is null`; and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
 
 ```text
     finding     | schema |   name   |  policy   | command | roles  |                  condition

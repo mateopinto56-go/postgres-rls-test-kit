@@ -235,6 +235,26 @@ create policy fine_5 on t as restrictive for select using (app.role() = 'app_use
 create policy fine_6 on t for select using (exists (select from projects p where p.owner_id = t.owner_id and p.tenant_id = app.tid()));
 create policy fine_10 on t using (owner_id = app.uid() or exists (select from projects p where p.owner_id = app.uid()));
 create policy fine_11 on t using (exists (select from projects p where p.owner_id = app.uid()) and owner_id is null);
+-- One side of the condition lets in whoever comes without saying who asks, or anybody who has signed up.
+create function app.team() returns int language sql stable as $$ select nullif(current_setting('app.team', true), '')::int $$;
+create function app.sees(int) returns boolean language sql stable as $$ select coalesce(nullif(current_setting('app.team', true), '')::int = $1, true) $$;
+create function app.sees_2(int) returns boolean language sql stable as $$ select coalesce(nullif(current_setting('app.team', true), '')::int = $1, false) $$;
+create policy side_1 on t using (id = app.team() or app.team() is null);
+create policy side_2 on t for select using ((select app.uid()) is not null or owner_id = app.uid());
+create policy side_3 on t for select using (owner_id = app.uid() or true);
+create policy side_4 on t for select using (id = 1 or (owner_id = app.uid() or (id = 2 or app.team() is null)));
+create policy side_5 on t for update using (owner_id = app.uid()) with check (coalesce(id = app.team(), true));
+create policy side_6 on t for select using (app.sees(id));
+create policy side_7 on t for select using (id = 1 or app.role() = 'service_role' or app.team() is null);
+create policy fine_32 on t for select using (id = app.team() or owner_id is null);
+create policy fine_33 on t for select using (owner_id = app.uid() or (app.team() is null and id = 1));
+create policy fine_34 on t for select using (id = app.team() and app.team() is not null);
+create policy fine_35 on t for select using (not (id <> app.team() or app.team() is null));
+create policy fine_36 on t for select using (id = 1 and exists (select from projects p where p.owner_id = app.uid() or app.team() is null));
+create policy fine_37 on t for select using (id = app.team() or (select p.owner_id from projects p where p.tenant_id = t.owner_id) is null);
+create policy fine_38 on t for select using (owner_id = app.uid() or coalesce(id > 0, true));
+create policy fine_39 on t for select using (app.sees_2(id));
+create policy fine_40 on t for select using (id::text = '{NULLTEST' or owner_id = app.uid());
 create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row level security;
 -- A long condition: it has to be read in a moment, see statement_timeout below.
 do $$ begin execute 'create policy fine_12 on t for select using ('
@@ -337,6 +357,13 @@ whole role|public|t|role_6|select|public
 whole role|public|t|role_7|select|public
 every row|public|t|true_1|select|app_anon
 every row|public|t|true_2|update|app_user
+open anyway|public|t|side_1|all|public
+open anyway|public|t|side_2|select|public
+open anyway|public|t|side_3|select|public
+open anyway|public|t|side_4|select|public
+open anyway|public|t|side_5|update|public
+open anyway|public|t|side_6|select|public
+open anyway|public|t|side_7|select|public
 all or nothing|public|t|half_1|update|public
 all or nothing|public|t|half_3|update|public
 all or nothing|public|t|uid_1|select|app_user

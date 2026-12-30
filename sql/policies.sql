@@ -22,6 +22,10 @@
 --                    none. `auth.role() = 'authenticated'` is met by anybody who has signed up. A `role` key in a json
 --                    column counts as the role too.
 --   every row        the condition is `true`.
+--   open anyway      the condition looks at the row, but it is an `or` with a side that does not, or a `coalesce(..., true)`. In
+--                    `tenant_id = current_tenant() or current_tenant() is null`, whoever comes without a tenant reaches the rows of
+--                    all of them. The same with `or auth.uid() is not null` and with `or true`. The functions that the condition calls
+--                    are read too, but there only `coalesce(..., true)` around `current_setting` counts.
 --   all or nothing   the condition looks at no column of the row: whoever meets it reaches every row. Right for
 --                    `is_admin()`, wrong for `auth.uid() is not null`.
 --   same for all     a policy to write whose condition looks at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`:
@@ -31,7 +35,7 @@
 --   nobody           RLS is on and there is no policy: only roles that skip RLS reach its rows. TRUNCATE skips RLS for everybody.
 --
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
--- It misses a condition that looks at a column and is open anyway, such as `owner_id = auth.uid() or auth.uid() is not null`.
+-- It misses a side of an `or` that is not `true` and does not compare with null, such as `owner_id = auth.uid() or is_member()`: it may be right.
 -- Left out: roles that skip RLS, conditions that mention service_role and not the user metadata, privileges on single columns, trigger functions,
 -- functions that extensions create, some of what a view reads through a function: one that does not return rows of the table, one whose columns
 -- it does not name (`to_jsonb(f)`, `count(*)`), or one next to the table or to another function that reads it; what a function reads only through
@@ -60,6 +64,24 @@ with recursive conditions as (
            ), query as materialized (
              select i, (select min(o.i) from node o where o.i > q.i and o.depth < q.depth) as closes from node q where q.text = '{QUERY')
            select from node v where climbs = (select count(*) from query q where v.i between q.i and coalesce(q.closes, v.i))) as reads_column,
+         -- Each side of an OR opens the row on its own: one that compares with null and looks at no column of the row, or a plain `true`.
+         exists (with recursive node as materialized (
+             select i, m[1] as text, m[2]::int as climbs, m[3]::oid as calls, sum(case m[1] when '}' then -1 else 1 end) over (order by i) as depth
+             from regexp_matches(tree, '(?<!\\)(\{VAR [^{}]*:varlevelsup (\d+)|\{FUNCEXPR :funcid (\d+)|\{QUERY|\{BOOLEXPR :boolop or|\{NULLTEST|\{COALESCE|\{CONST :consttype 16 [^{}]*:constvalue \d+ \[[0 ]*1[0 ]*\]|\{|\})', 'g')
+                  with ordinality as x(m, i)
+           ), side as (
+             select n.*, coalesce((select min(o.i) from node o where o.i > n.i and o.depth < n.depth), n.i) as closes from node n where i = 1
+             union all
+             select n.*, coalesce((select min(o.i) from node o where o.i > n.i and o.depth < n.depth), n.i)
+             from side s join node n on n.i > s.i and n.i < s.closes and n.depth = s.depth + 1 and n.text <> '}' where s.text = '{BOOLEXPR :boolop or'
+           ) select from side s where i > 1 and text like '{CONST %' or i > 1 and text = '{NULLTEST' and not exists (
+               select from node v where v.i between s.i and s.closes
+                 and climbs = (select count(*) from node q where q.text = '{QUERY' and q.i between s.i and v.i and v.i < coalesce((select min(o.i) from node o where o.i > q.i and o.depth < q.depth), v.i + 1)))
+             or text = '{COALESCE' and (select n.text like '{CONST %' from node n where n.i > s.i and n.i < s.closes and n.depth = s.depth + 1 and n.text <> '}' order by n.i desc limit 1)
+             and exists (select from node n join pg_proc p on p.oid = n.calls where n.i between s.i and s.closes and p.provolatile <> 'i' and (p.pronamespace <> 'pg_catalog'::regnamespace or p.proname = 'current_setting'))
+           ) as open_side,
+         exists (select from regexp_matches(regexp_replace(code, '\mcurrent_setting\s*\([^()]*\)', 'who_asks', 'gi'),
+             '\mcoalesce\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*),\s*true\s*\)', 'gi') m where m[1] ~ 'who_asks') as open_inside,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
          -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. Dates and the clock do not know.
          tree ~ '\{SUBLINK |\{SQLVALUEFUNCTION :op (9|1\d) ' or exists (select from regexp_matches(tree, ':(?:op)?funcid (\d+)', 'g') m join pg_proc p on p.oid = m[1]::oid
@@ -100,12 +122,12 @@ with recursive conditions as (
   union
   select c.oid, c.name from knows k join calls c on c.calls = k.name
 ), findings as (
-  select case when reads_meta then 3 when reads_role and not reads_column then 4 when reads_role then 8 when cond = 'true' then 5 when not reads_column then 6
-           when command <> 'select' and not knows_who then 7 end as n,
+  select case when reads_meta then 3 when reads_role and not reads_column then 4 when cond = 'true' then 5 when not reads_column then 7
+           when open_side or open_inside then 6 when reads_role then 9 when command <> 'select' and not knows_who then 8 end as n,
          nspname, relname::text, polname::text, command, roles, part || ' ' || case when cond like '(%' then cond else '(' || cond || ')' end as condition
-  from judged where roles is not null and cond <> 'false' and (reads_meta or cond !~* 'service_role')
+  from judged where roles is not null and cond <> 'false' and (reads_meta or open_side or cond !~* 'service_role')
   union all
-  select case when c.relrowsecurity then 9 else 1 end, n.nspname, c.relname, null,
+  select case when c.relrowsecurity then 10 else 1 end, n.nspname, c.relname, null,
          string_agg(distinct lower(a.privilege_type), ', '), string_agg(distinct coalesce(r.rolname, 'public'), ', '), null
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
        cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee
@@ -134,7 +156,7 @@ with recursive conditions as (
       and has_schema_privilege(u.oid, n.oid, 'usage') and case when a.grantee = 0 then true else pg_has_role(u.oid, a.grantee, 'usage') end)
   group by p.oid, n.nspname, p.proname, p.proowner
 )
-select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'all or nothing', 'same for all', 'reads the role', 'nobody'])[n] as finding,
+select (array['no RLS', 'skips RLS', 'user metadata', 'whole role', 'every row', 'open anyway', 'all or nothing', 'same for all', 'reads the role', 'nobody'])[n] as finding,
        nspname as schema, relname as "name", polname as policy, command, roles, condition
 from findings where n is not null order by n, condition !~ 'who asks$', nspname, relname collate "C", polname collate "C", condition collate "C"; -- the same order in every database
 commit;
