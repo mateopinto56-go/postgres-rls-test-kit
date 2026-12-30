@@ -3,7 +3,7 @@
 -- their tenant and its users; a tenant admin sees every row of their tenant.
 -- Identity comes from the JWT claims in the setting request.jwt.claims (the convention used by PostgREST and Supabase):
 --   {"sub": "<user uuid>", "tenant_id": "<tenant uuid>", "app_role": "admin"|"member"}
--- In Supabase you would read auth.uid() instead of the claim; the README lists the other changes. The claims are trusted here
+-- For Supabase, scripts/supabase.sh prints this file with auth.uid() and the roles that are there. The claims are trusted here
 -- because in a real deployment the API layer verifies the token before it sets them.
 
 create schema app;

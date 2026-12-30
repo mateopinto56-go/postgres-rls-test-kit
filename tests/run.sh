@@ -77,6 +77,41 @@ SQL
   exit 0
 fi
 
+# --supabase: what scripts/supabase.sh prints passes, leaves nothing behind and notices the mistakes that are easy to make there.
+if [ "${1:-}" = --supabase ]; then
+  SB="$PSQL -d ${PGDATABASE:-postgres}"
+  if [ -n "$CLUSTER" ]; then
+    SB="$PSQL -d postgres"
+    # Its messages in English too: project_owner is not a superuser and cannot ask for them itself.
+    $SB -f tests/supabase-roles.sql -c "alter role project_owner set lc_messages = 'C'"
+    SB="$SB -U project_owner"
+    unset PGOPTIONS
+  fi
+  left() { $SB -Atc "select count(*) from pg_class c, pg_namespace n where n.oid = c.relnamespace and n.nspname in ('public', 'app', 't')"; }
+  BEFORE=$(left)
+  bash scripts/supabase.sh >"$WORK/supabase.sql"
+  grep -q "select auth\.uid()" "$WORK/supabase.sql" || { echo "FAIL: app.uid() does not read auth.uid()"; exit 1; }
+  $SB -f "$WORK/supabase.sql" >"$WORK/out" 2>&1 || { grep -i "error:" "$WORK/out"; exit 1; }
+  grep "ALL RLS TESTS PASSED" "$WORK/out"
+  while IFS='|' read -r name sql; do
+    if { sed '/^create schema t;$/,$d' "$WORK/supabase.sql"; echo "$sql"; sed -n '/^create schema t;$/,$p' "$WORK/supabase.sql"; } |
+      $SB >"$WORK/out" 2>&1; then echo "FAIL: not noticed: $name"; exit 1; fi
+    grep -q "ERROR:  FAIL" "$WORK/out" || { echo "FAIL: $name: stopped for another reason"; grep ERROR "$WORK/out"; exit 1; }
+    echo "noticed: $name"
+  done <<'MISTAKES'
+a policy open to whoever signed in|create policy extra on tasks for select using (auth.role() = 'authenticated');
+an update that only asks for a session|create policy extra on projects for update using (auth.uid() is not null) with check (auth.uid() is not null);
+a table that anybody can read|grant usage on schema app to anon; grant select on tasks to anon; create policy extra on tasks for select to anon using (true);
+a table with RLS turned off|alter table projects disable row level security;
+MISTAKES
+  # A new table there comes with TRUNCATE for the API roles, which RLS does not stop. Some projects also give read and write: take only those back.
+  if sed 's/^revoke all on tenants/revoke select, insert, update, delete on tenants/' "$WORK/supabase.sql" | $SB >"$WORK/out" 2>&1; then echo "FAIL: not noticed: TRUNCATE on a new table"; exit 1; fi
+  grep -o "FAIL lint: an API role can TRUNCATE.*" "$WORK/out" || { echo "FAIL: stopped for another reason: TRUNCATE on a new table"; grep -i "error:" "$WORK/out"; exit 1; }
+  if [ "$(left)" != "$BEFORE" ]; then echo "FAIL: something stayed in the database"; exit 1; fi
+  echo "ALL SUPABASE CHECKS PASSED"
+  exit 0
+fi
+
 echo "== example schema: tests must pass"
 fresh_db "$DB_MAIN"
 $PSQL -d "$DB_MAIN" -f sql/schema.sql
