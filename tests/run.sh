@@ -198,6 +198,7 @@ create policy role_4 on t for insert with check (app.role() = 'app_user');
 create policy role_5 on t for delete using (app.signed_in());
 create policy role_6 on t for select using (current_setting('request.jwt.claims', true)::json ->> 'role' = 'app_user');
 create policy role_7 on t for select using (current_setting('request.jwt.claim.role', true) = 'app_user');
+create policy role_8 on t for select using (app.role() = 'service_role' or app.uid() is not null);
 create policy meta_1 on t for select using (id::text = app.jwt() -> 'user_metadata' ->> 'team');
 create policy meta_2 on t for select using ((app.jwt() -> 'user_metadata' ->> 'role') = 'service_role');
 create policy meta_3 on t for delete using (app.boss());
@@ -216,7 +217,6 @@ create policy uid_3 on t for select using (exists (select from users u where u.i
 create policy both_1 on t for select using (app.role() = 'app_user' and owner_id = app.uid());
 create policy uid_4 on t for select using (exists (select from t other where other.owner_id = app.uid()));
 create policy uid_5 on t for select using (exists (select from projects "}" where "}".owner_id = app.uid()));
-create policy uid_6 on t for select using (app.role() = 'service_role' or app.uid() is not null);
 create policy half_1 on t for update using (owner_id = app.uid()) with check (app.uid() is not null);
 create policy half_2 on t for update using (app.signed_in()) with check (owner_id = app.uid());
 create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
@@ -360,6 +360,7 @@ whole role|public|t|role_4|insert|public
 whole role|public|t|role_5|delete|public
 whole role|public|t|role_6|select|public
 whole role|public|t|role_7|select|public
+whole role|public|t|role_8|select|public
 every row|public|t|true_1|select|app_anon
 every row|public|t|true_2|update|app_user
 open anyway|public|t|side_1|all|public
@@ -376,7 +377,6 @@ all or nothing|public|t|uid_2|select|public
 all or nothing|public|t|uid_3|select|public
 all or nothing|public|t|uid_4|select|public
 all or nothing|public|t|uid_5|select|public
-all or nothing|public|t|uid_6|select|public
 same for all|public|Odd names|same_1|delete|app_user
 same for all|public|Odd names|same_2|insert|public
 same for all|public|t|same_3|all|public

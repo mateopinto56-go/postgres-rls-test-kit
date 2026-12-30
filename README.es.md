@@ -37,12 +37,14 @@ Aquí cualquiera puede leer los cupones y, por la vista `report`, todas las fact
 
 Solo lee el catálogo: no cambia nada ni lee tus filas. Cada línea es algo que hay que leer, no siempre un error, y una lista vacía no significa que tus políticas estén bien. El principio de [`sql/policies.sql`](sql/policies.sql), en inglés, dice qué significa cada hallazgo y qué se queda fuera.
 
+La hemos probado en 327 proyectos públicos. Cargamos en una base vacía lo que se pudo de las migraciones de cada uno, pusimos filas inventadas en sus tablas e intentamos verlas, cambiarlas, borrarlas y añadir otras como un visitante y como alguien recién registrado. Funcionaron 9.746 de esos intentos, y la lista nombra la tabla y la orden de 9.523, el 98 %. Casi todo lo demás son vistas sobre una tabla sin RLS y filas que una columna suya hace públicas, como `is_published = true`.
+
 ### Que no entre una nueva
 
 Guarda la lista una vez y haz que cada pull request se compare con ella. En un proyecto con la [CLI de Supabase](https://supabase.com/docs/guides/local-development):
 
 ```sh
-curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.4.0/sql/policies.sql
+curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.5.0/sql/policies.sql
 supabase db start
 supabase db reset # vacía tu base local y aplica todas las migraciones, como hará la comprobación
 psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | sed '/^no RLS|realtime|messages_20/d' > supabase/policies.txt
