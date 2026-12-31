@@ -2,11 +2,12 @@
 
 What changed in each release, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## [v0.5.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.5.0) - 2027-01-02
+## [v0.5.0](https://github.com/mateopinto56-go/postgres-rls-test-kit/releases/tag/v0.5.0) - 2026-12-31
 
-`sql/policies.sql` finds policies that look right and are open anyway. If a program of yours reads the list, `finding` has a new value, `open anyway`.
+`sql/policies.sql` finds policies that look right and are open anyway. **v0.4.0 and the versions before it did not list them:** if you ran one of those, run this one too. If a program of yours reads the list, `finding` has a new value, `open anyway`.
 
-- `open anyway`: the condition looks at the row, but one side of an `or` does not: `tenant_id = current_tenant() or current_tenant() is null` gives every tenant's rows to a request that comes without a tenant. So do `or auth.uid() is not null`, to anybody who has signed up, and `or true`. A `coalesce(..., true)` around who asks does the same, also inside a function that the policy calls there.
+- `open anyway`: the condition looks at the row, but one side of an `or` does not. `tenant_id = current_tenant() or current_tenant() is null` gives every tenant's rows to a request that comes without a tenant. So do `or auth.uid() is not null`, to anybody who has signed up, and `or true`. A `coalesce(..., true)` around who asks does the same, also inside a function that the policy calls there.
+- To close one, take that side out: without a tenant, `tenant_id = current_tenant()` returns no rows. If a job of yours needs every row, give it a role of its own, with its own policy.
 - A policy that also looks at the role moves from `reads the role` to `open anyway`: if you saved the list to compare with it, save it again.
 - A condition that mentions `service_role` is read too when a side of its `or` is open: `auth.role() = 'service_role' or auth.uid() is not null` was not on the list.
 

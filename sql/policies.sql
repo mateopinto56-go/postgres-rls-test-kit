@@ -27,6 +27,7 @@
 --                    all of them. The same with `or auth.uid() is not null` and with `or true`. A function on that side is read too,
 --                    but there only a `coalesce(..., true)` counts, and only if it compares with `current_setting` or with a function without
 --                    arguments, such as `auth.uid()`. A line can be right: `or my_admin_role() is not null`.
+--                    To close it, take that side out. A job of yours that needs every row gets a role of its own, with its own policy.
 --   all or nothing   the condition looks at no column of the row: whoever meets it reaches every row. Right for
 --                    `is_admin()`, wrong for `auth.uid() is not null`.
 --   same for all     a policy to write whose condition looks at the row but not at who asks, such as `for delete using (bucket_id = 'avatars')`:
