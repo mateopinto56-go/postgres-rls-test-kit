@@ -24,9 +24,9 @@
 --   every row        the condition is `true`.
 --   open anyway      the condition looks at the row, but it is an `or` with a side that does not, or a `coalesce(..., true)`. In
 --                    `tenant_id = current_tenant() or current_tenant() is null`, whoever comes without a tenant reaches the rows of
---                    all of them. The same with `or auth.uid() is not null` and with `or true`. A function on that side is read too,
---                    but there only a `coalesce(..., true)` counts, and only if it compares with `current_setting` or with a function without
---                    arguments, such as `auth.uid()`. A line can be right: `or my_admin_role() is not null`.
+--                    all of them. The same with `or auth.uid() is not null` and with `or true`. The `coalesce` counts only around
+--                    `current_setting` or a function without arguments, such as `auth.uid()`. A function on that side is read too, but there
+--                    only a `coalesce` like that counts, and only if it compares. A line can be right: `or my_admin_role() is not null`.
 --                    To close it, take that side out. A job of yours that needs every row gets a role of its own, with its own policy.
 --   all or nothing   the condition looks at no column of the row: whoever meets it reaches every row. Right for
 --                    `is_admin()`, wrong for `auth.uid() is not null`.
@@ -38,7 +38,8 @@
 --
 -- USING and WITH CHECK are read apart. An open WITH CHECK lets people write rows in somebody else's name.
 -- It misses a side of an `or` that is not `true`, `... is null` or `... is not null`, such as `owner_id = auth.uid() or is_member()`: it may be right.
--- It misses these too: `or not (auth.uid() is null)`, `or (select auth.uid() is not null)`, and an open `or` next to an `and`, such as
+-- It misses these too: `or not (auth.uid() is null)`, `or (select auth.uid() is not null)`, a side that reads a table, such as
+-- `or (select tenant_id from profiles where id = auth.uid()) is null`, and an open `or` next to an `and`, such as
 -- `deleted_at is null and (tenant_id = current_tenant() or current_tenant() is null)`.
 -- Left out: roles that skip RLS, conditions that mention service_role (not when they read the user metadata or one side of an `or` is open),
 -- privileges on single columns, trigger functions, functions that extensions create, some of what a view reads through a function: one that does not
@@ -83,8 +84,8 @@ with recursive conditions as (
              and exists (select from node n join pg_proc p on p.oid = n.calls where n.i between s.i and s.closes and p.provolatile <> 'i' and (p.pronamespace <> 'pg_catalog'::regnamespace and p.pronargs = 0 or p.proname = 'current_setting'))
              -- A function on that side: its `coalesce(..., true)` compares who asks with something that is not a constant, and no `and` or `not` is next to it.
              or exists (select from regexp_matches(regexp_replace(regexp_replace(pg_get_functiondef(s.calls), '--[^\n]*', '', 'g'),
-               '\mcurrent_setting\s*\([^()]*\)|[\w.]+(?<!now|timestamp|random|uuid)\(\)', 'who_asks', 'gi'), '(\m(?:and|not)[\s(]*)?\mcoalesce\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*),\s*true\s*\)(?![\s)]*and\M)', 'gi') m
-               where m[1] is null and m[2] ~ 'who_asks' and m[2] ~* '=|distinct from' and m[2] !~* '[=>]\s*(''|true\M|false\M)')
+               '\mcurrent_setting\s*\([^()]*\)|[\w.]+(?<!now|timestamp|random|random_uuid)\(\)', 'who_asks', 'gi'), '(\m(?:and|not)[\s(]*)?\mcoalesce\s*\(((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*),\s*true\s*\)(?![\s)]*and\M)', 'gi') m
+               where m[1] is null and m[2] ~ 'who_asks' and m[2] ~* '=(?!>)|distinct from' and m[2] !~* '(=|<>)\s*(''|true\M|false\M)')
            ) end as open_side,
          code ~* '\mrole\(\)|request\.jwt\.claim\.role|->>?\s*''role''' as reads_role,
          -- It can know who asks only through a subquery, a CURRENT_USER or a function that is not immutable. Dates and the clock do not know.
