@@ -108,6 +108,35 @@ MISTAKES
   if sed 's/^revoke all on tenants/revoke select, insert, update, delete on tenants/' "$WORK/supabase.sql" | $SB >"$WORK/out" 2>&1; then echo "FAIL: not noticed: TRUNCATE on a new table"; exit 1; fi
   grep -o "FAIL lint: an API role can TRUNCATE.*" "$WORK/out" || { echo "FAIL: stopped for another reason: TRUNCATE on a new table"; grep -i "error:" "$WORK/out"; exit 1; }
   if [ "$(left)" != "$BEFORE" ]; then echo "FAIL: something stayed in the database"; exit 1; fi
+  # "Keep a new one out", with the two commands of the README, in the shell of its workflow. Supabase adds a table a day to its schema
+  # `realtime`: the list has to pass tomorrow too.
+  ADMIN="$PSQL -d ${PGDATABASE:-postgres}"
+  URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
+  AT="$URL"
+  if [ -n "$CLUSTER" ]; then
+    AT="-d postgres"
+    $ADMIN -c "create role dashboard_user" -c "create schema realtime" -c "create table realtime.messages (inserted_at timestamp) partition by range (inserted_at)" \
+      -c "alter table realtime.messages enable row level security"
+  else ADMIN="$ADMIN -U supabase_admin"; fi
+  day() { $ADMIN -c "create table realtime.messages_$1 partition of realtime.messages for values from ('$2') to ('$3')" -c "grant select on realtime.messages_$1 to dashboard_user"; }
+  mkdir "$WORK/supabase"
+  cp sql/policies.sql "$WORK/supabase/"
+  SAVE=$(sed -n '/> supabase\/policies.txt$/p' README.md)
+  COMPARE=$(sed -n 's/^ *- run: \(psql .*\)/\1/p' README.md)
+  for line in "$SAVE" "$COMPARE"; do
+    if [[ "$line" != psql*"$URL"* ]] || ! grep -qF -- "$line" README.es.md; then echo "FAIL: not in both README files: $line"; exit 1; fi
+  done
+  readme() { (cd "$WORK" && bash --noprofile --norc -eo pipefail -c "${1/"$URL"/$AT}"); }
+  day 2098_01_01 2098-01-01 2098-01-02
+  readme "$SAVE"
+  day 2098_01_02 2098-01-02 2098-01-03
+  readme "$COMPARE" || { echo "FAIL: the list changes when nobody touches it"; exit 1; }
+  $SB -c "create table opened_by_mistake (id int)" -c "grant select on opened_by_mistake to anon"
+  if readme "$COMPARE" >"$WORK/out"; then echo "FAIL: a new open table goes unnoticed"; exit 1; fi
+  grep "^> no RLS|public|opened_by_mistake|" "$WORK/out" || { echo "FAIL: the comparison does not name the new table"; cat "$WORK/out"; exit 1; }
+  $SB -c "drop table opened_by_mistake"
+  $ADMIN -c "drop table realtime.messages_2098_01_01, realtime.messages_2098_01_02"
+  if (AT="-d no_such_database"; readme "$COMPARE") >/dev/null 2>&1; then echo "FAIL: the comparison passes without a database"; exit 1; fi
   echo "ALL SUPABASE CHECKS PASSED"
   exit 0
 fi
@@ -158,6 +187,8 @@ create function app.jwt() returns jsonb language sql stable as $$ select nullif(
 create function app.role() returns text language sql stable as $$ select app.jwt() ->> 'role' $$;
 create function app.signed_in() returns boolean language sql stable as $$ select app.role() = 'app_user' $$;
 create function app.has_role(uuid, text) returns boolean language sql stable as $$ select false $$;
+create function app.boss() returns boolean language sql stable as $$ select app.jwt() #>> '{user_metadata,role}' = 'boss' $$;
+create table accounts (id uuid, raw_user_meta_data jsonb);
 create table t (id int, owner_id uuid);
 alter table t enable row level security;
 create policy role_1 on t for select using (app.role() = 'app_user');
@@ -167,6 +198,16 @@ create policy role_4 on t for insert with check (app.role() = 'app_user');
 create policy role_5 on t for delete using (app.signed_in());
 create policy role_6 on t for select using (current_setting('request.jwt.claims', true)::json ->> 'role' = 'app_user');
 create policy role_7 on t for select using (current_setting('request.jwt.claim.role', true) = 'app_user');
+create policy meta_1 on t for select using (id::text = app.jwt() -> 'user_metadata' ->> 'team');
+create policy meta_2 on t for select using ((app.jwt() -> 'user_metadata' ->> 'role') = 'service_role');
+create policy meta_3 on t for delete using (app.boss());
+create policy meta_4 on t for insert with check (exists (select from accounts a where a.id = app.uid() and a.raw_user_meta_data ->> 'plan' = 'pro'));
+create policy meta_5 on t for select using (id::text = 'x' or app.jwt() @> '{"user_metadata": {"team": "a"}}');
+create policy meta_6 on t for select using (id::text = 'x' or app.jwt() @@ '$.user_metadata.team == "a"');
+create policy fine_30 on t for select using (id::text = 'x' or app.jwt() @> '{"app_metadata": {"team": "a"}}');
+create policy fine_23 on t for select using (id::text = app.jwt() -> 'app_metadata' ->> 'team');
+create table wide(id int, user_metadata text, name text); create policy fine_29 on wide for select using (concat(id, user_metadata, name) = '1ab');
+create policy fine_24 on t as restrictive for select using (app.jwt() -> 'user_metadata' ->> 'team' is not null);
 create policy true_1 on t for select to app_anon using (true);
 create policy true_2 on t for update to app_user using (owner_id = app.uid()) with check (true);
 create policy uid_1 on t for select to app_user using (app.uid() is not null);
@@ -178,6 +219,14 @@ create policy uid_5 on t for select using (exists (select from projects "}" wher
 create policy half_1 on t for update using (owner_id = app.uid()) with check (app.uid() is not null);
 create policy half_2 on t for update using (app.signed_in()) with check (owner_id = app.uid());
 create policy half_3 on t for update using (exists (select from projects p where p.owner_id = app.uid())) with check (owner_id = app.uid());
+create policy same_3 on t using (id = 1 and lower(owner_id::text) like 'a%');
+create policy same_4 on t for update using (owner_id = app.uid()) with check (id in (1, 2) and now() < '2030-01-01');
+create policy same_5 on t for delete using (id = 1 and now() > '2020-01-01'::timestamptz + interval '1 day' and to_char(now(), 'YYYY') > '2020' and to_char(now() - '2020-01-01'::timestamptz, 'DD') > '1');
+create policy same_6 on t for delete using (id = 1 and current_date > '2020-01-01' and localtimestamp > '2020-01-01');
+create policy fine_31 on t for delete using (id = 1 and session_user = 'x');
+create policy fine_25 on t for select using (id = 1);
+create policy fine_26 on t for delete using (owner_id::text = current_user);
+create policy fine_27 on t for delete using (id = 1 and owner_id::text = current_setting('app.owner', true));
 create policy fine_1 on t for select using (owner_id = app.uid());
 create policy fine_2 on t to current_user using (true);
 create policy fine_3 on t using (app.role() = 'service_role');
@@ -190,22 +239,94 @@ create table "Odd names" ("Paid?" boolean); alter table "Odd names" enable row l
 -- A long condition: it has to be read in a moment, see statement_timeout below.
 do $$ begin execute 'create policy fine_12 on t for select using ('
   || repeat('exists (select from projects p where p.owner_id = app.uid()) or ', 120) || 'owner_id = app.uid())'; end $$;
-create policy fine_7 on "Odd names" using ("Paid?");
-create policy fine_8 on "Odd names" using ("Odd names" is not null);
+create policy fine_7 on "Odd names" for select using ("Paid?");
+create policy fine_8 on "Odd names" for select using ("Odd names" is not null);
+create policy same_1 on "Odd names" for delete to app_user using ("Paid?");
+create policy same_2 on "Odd names" for insert with check ("Odd names" is not null);
 create table open_1 (id int); grant select, insert on open_1 to app_user, app_anon;
 create table open_2 (id int); grant select on open_2 to public;
 create table app.open_3 (id int) partition by range (id); grant select on app.open_3 to app_user;
 create table closed_1 (id int); alter table closed_1 enable row level security; grant select on closed_1 to app_user;
 create table fine_9 (id int); grant select on fine_9 to current_user;
+-- Nobody may read the row of `kept`, except through what reads with the rights of an owner that RLS does not stop.
+create table kept (id int); insert into kept values (1);
+alter table kept enable row level security; create policy fine_13 on kept using (false);
+create view skip_1 as select * from kept; grant select on skip_1 to app_user;
+create materialized view skip_2 as select * from kept; grant select on skip_2 to app_user, app_anon;
+create view "Skip 3" with (security_invoker = on) as select id from skip_1; grant select, update on "Skip 3" to public;
+create view fine_14 with (security_invoker = true) as select * from kept; grant select on fine_14, kept to app_user;
+create view fine_21 as select * from fine_14; grant select on fine_21 to app_user;
+create view skip_4 with (security_invoker = false) as select * from kept; grant select on skip_4 to app_user;
+create materialized view skip_7 as select * from fine_14; grant select on skip_7 to app_user;
+create view skip_8 with (security_invoker = true) as select * from skip_7; grant select on skip_8 to app_user;
+create view skip_9 with (security_invoker = true) as select * from kept; grant select, insert on skip_9 to app_user;
+create rule by_rule as on insert to skip_9 do instead insert into kept values (new.id);
+create view fine_22 with (security_invoker = tru) as select * from kept; grant select on fine_22 to app_user;
+create view fine_15 as select * from kept; grant trigger, references on fine_15 to app_user;
+create view fine_16 as select * from fine_9; grant select on fine_16 to app_user;
+create function rows_of_kept() returns setof kept language sql stable as 'select * from public.kept'; create view fine_28 as select * from rows_of_kept(); grant select on fine_28 to app_user;
+create materialized view skip_19 as select * from rows_of_kept(); create view skip_20 as select * from skip_19; grant select on skip_19, skip_20 to app_user;
+create schema closed; create function closed.all_kept() returns setof kept language sql stable security definer as 'select * from public.kept';
+create function closed.no_kept() returns setof kept language sql stable security definer as 'select * from public.kept'; alter function closed.no_kept() owner to app_user;
+create view skip_21 as select * from closed.all_kept(); create view skip_22 as select * from skip_21; grant select on skip_21, skip_22 to app_user;
+create view skip_23 as select * from closed.no_kept() union all select * from closed.all_kept(); grant select on skip_23 to app_user;
+create function skip_5(who uuid) returns bigint language sql security definer as 'select count(*) from kept';
+create function skip_15(the_first_parameter uuid, the_second_parameter uuid, the_third_parameter uuid) returns bigint language sql security definer as 'select count(*) from kept';
+create function app.skip_6() returns bigint language sql security definer as 'select count(*) from kept';
+create function me() returns text language sql stable as $$ select current_setting('app.me', true) $$;
+create function skip_10(who text default me()) returns bigint language sql security definer as 'select count(*) from kept where who = current_user';
+create function skip_11() returns bigint language sql security definer as 'select count(*) from kept where "me" () is not null';
+create function skip_12() returns bigint language plpgsql security definer as 'begin return public.skip_11(); end';
+create function skip_13() returns bigint language sql security definer as 'select count(*) from kept where session_user = $$x$$';
+create function "Is mine"() returns boolean language sql stable as $$ select current_setting('app.me', true) is not null $$;
+create function dueño() returns boolean language sql stable as 'select "Is mine"()';
+create function skip_16() returns bigint language sql security definer as 'select count(*) from kept where "Is mine" ()';
+create function skip_17() returns bigint language sql security definer as 'select count(*) from kept where dueño()';
+create function skip_18(who text default me()) returns bigint language sql security definer begin atomic select count(*) from kept; end;
+revoke execute on function app.skip_6() from public; grant execute on function app.skip_6() to app_user;
+create function fine_17() returns bigint language sql as 'select count(*) from kept';
+create function fine_18() returns trigger language plpgsql security definer as 'begin return new; end';
+create function fine_19() returns bigint language sql security definer as 'select count(*) from kept';
+revoke execute on function fine_19() from public;
+create schema hidden; create function hidden.fine_20() returns bigint language sql security definer as 'select count(*) from kept';
 -- Somebody else's function with the name of a built-in one: it must not run.
 create function planted(text, name, text) returns text language sql as $$ select 'planted' $$;
 create aggregate string_agg(name, text) (sfunc = planted, stype = text);
 SQL
-PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=20s" $PSQL -d "$POL_DB" -At -f sql/policies.sql | cut -d'|' -f1-6 >"$WORK/policies"
+PGOPTIONS="${PGOPTIONS:-} -c statement_timeout=20s" $PSQL -d "$POL_DB" -At -f sql/policies.sql |
+  awk -F'|' -v OFS='|' -v me=" as $($PSQL -d "$POL_DB" -Atc 'select current_user')" '/^skips RLS/ { gsub(me, " as OWNER"); print; next } { print $1, $2, $3, $4, $5, $6 }' >"$WORK/policies"
 diff - "$WORK/policies" <<'TXT' || { echo "FAIL: sql/policies.sql does not name what it should (< expected, > got)"; exit 1; }
 no RLS|app|open_3||select|app_user
 no RLS|public|open_1||insert, select|app_anon, app_user
 no RLS|public|open_2||select|public
+skips RLS|app|skip_6()||execute|app_user|runs as OWNER, does not look at who asks
+skips RLS|public|skip_10(who text)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_15(the_first_parameter uuid, the_second_parameter uuid, the_third_parameter uuid)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_18(who text)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|skip_5(who uuid)||execute|public|runs as OWNER, does not look at who asks
+skips RLS|public|Skip 3||select, update|public|reads public.kept as OWNER
+skips RLS|public|skip_1||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_11()||execute|public|runs as OWNER
+skips RLS|public|skip_12()||execute|public|runs as OWNER
+skips RLS|public|skip_13()||execute|public|runs as OWNER
+skips RLS|public|skip_16()||execute|public|runs as OWNER
+skips RLS|public|skip_17()||execute|public|runs as OWNER
+skips RLS|public|skip_19||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_2||select|app_anon, app_user|reads public.kept as OWNER
+skips RLS|public|skip_20||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_21||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_22||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_23||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_4||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_7||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_8||select|app_user|reads public.kept as OWNER
+skips RLS|public|skip_9||insert, select|app_user|reads public.kept as OWNER
+user metadata|public|t|meta_1|select|public
+user metadata|public|t|meta_2|select|public
+user metadata|public|t|meta_3|delete|public
+user metadata|public|t|meta_4|insert|public
+user metadata|public|t|meta_5|select|public
+user metadata|public|t|meta_6|select|public
 whole role|public|t|half_2|update|public
 whole role|public|t|role_1|select|public
 whole role|public|t|role_2|select|public
@@ -223,9 +344,28 @@ all or nothing|public|t|uid_2|select|public
 all or nothing|public|t|uid_3|select|public
 all or nothing|public|t|uid_4|select|public
 all or nothing|public|t|uid_5|select|public
+same for all|public|Odd names|same_1|delete|app_user
+same for all|public|Odd names|same_2|insert|public
+same for all|public|t|same_3|all|public
+same for all|public|t|same_4|update|public
+same for all|public|t|same_5|delete|public
+same for all|public|t|same_6|delete|public
 reads the role|public|t|both_1|select|public
 nobody|public|closed_1||select|app_user
 TXT
+# And the list is right about them: app_user reads the row through each of the twelve that read, writes through skip_9, and does not read through the five that are fine.
+$PSQL -d "$POL_DB" -c "begin" -c "set role app_user" -c "insert into skip_9 values (2)" -c "rollback" || { echo "FAIL: skip_9 does not write as its owner"; exit 1; }
+GOT=$($PSQL -d "$POL_DB" -At -c "set role app_user" -c 'select (select count(*) from skip_1), (select count(*) from skip_2), (select count(*) from "Skip 3"),
+  (select count(*) from skip_4), skip_5(null), app.skip_6(), (select count(*) from fine_14), (select count(*) from fine_21), fine_17(),
+  (select count(*) from skip_7), (select count(*) from skip_8), (select count(*) from fine_22), (select count(*) from fine_28),
+  (select count(*) from skip_19), (select count(*) from skip_20), (select count(*) from skip_21), (select count(*) from skip_22)')
+[ "$GOT" = "1|1|1|1|1|1|0|0|0|1|1|0|0|1|1|1|1" ] || { echo "FAIL: sql/policies.sql is wrong about what skips RLS: $GOT"; exit 1; }
+# The comparison of the README, "Keep a new one out": the same list passes, and one more open policy is a line with ">".
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql >"$WORK/accepted"
+$PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" - || { echo "FAIL: sql/policies.sql gives another list the second time"; exit 1; }
+$PSQL -d "$POL_DB" -c "create policy new_1 on t for select using (true)"
+GOT=$($PSQL -d "$POL_DB" -At -v ON_ERROR_STOP=1 -f sql/policies.sql | diff "$WORK/accepted" -) && { echo "FAIL: a new open policy goes unnoticed"; exit 1; }
+[ "$(grep '^[<>]' <<<"$GOT")" = "> every row|public|t|new_1|select|public|using (true)" ] || { echo "FAIL: the comparison does not name the new policy: $GOT"; exit 1; }
 drop_db "$POL_DB"
 echo "sql/policies.sql names each kind of open policy, and nothing on the example"
 
