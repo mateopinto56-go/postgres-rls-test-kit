@@ -22,7 +22,7 @@ psql -X -q -d DB -f sql/policies.sql
 
 En Supabase no necesitas nada más: pega [el archivo](sql/policies.sql) en el [editor SQL](https://supabase.com/dashboard/project/_/sql/new) de tu proyecto y ejecútalo.
 
-Lista las tablas sin RLS a las que llega alguien más; las vistas y las funciones `SECURITY DEFINER` que se saltan las políticas porque leen como su dueño, primero las funciones que ni miran quién pregunta; las políticas que se fían de `user_metadata`, que los usuarios de Supabase Auth [pueden cambiar](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); las políticas de escritura que no miran quién pregunta; y las políticas cuya condición no mira ninguna columna de la fila, así que quien la cumple llega a todas las filas. En una base de datos con cuatro errores:
+Lista las tablas sin RLS a las que llega alguien más; las vistas y las funciones `SECURITY DEFINER` que se saltan las políticas porque leen como su dueño, primero las funciones que ni miran quién pregunta; las políticas que se fían de `user_metadata`, que los usuarios de Supabase Auth [pueden cambiar](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); las políticas de escritura que no miran quién pregunta; las que abren todas las filas a quien llega sin identificarse, como `tenant_id = current_tenant() or current_tenant() is null`; y las políticas cuya condición no mira ninguna columna de la fila, así que quien la cumple llega a todas las filas. En una base de datos con cuatro errores:
 
 ```text
     finding     | schema |   name   |  policy   | command | roles  |                  condition
@@ -37,12 +37,14 @@ Aquí cualquiera puede leer los cupones y, por la vista `report`, todas las fact
 
 Solo lee el catálogo: no cambia nada ni lee tus filas. Cada línea es algo que hay que leer, no siempre un error, y una lista vacía no significa que tus políticas estén bien. El principio de [`sql/policies.sql`](sql/policies.sql), en inglés, dice qué significa cada hallazgo y qué se queda fuera.
 
+La hemos probado en 328 proyectos públicos. Cargamos en una base vacía lo que se pudo de las migraciones de cada uno, pusimos filas inventadas en sus tablas e intentamos verlas, cambiarlas, borrarlas y añadir otras como un visitante y como alguien recién registrado. Funcionaron 9.746 de esos intentos, y la lista nombra la tabla y la orden de 9.523, el 98 %. La mayor parte del resto son filas que una columna suya hace públicas, como `is_published = true`, y vistas que leen con los permisos de quien pregunta, sobre una tabla que sí está en la lista. Dijo `open anyway` 869 veces, en 7 de los proyectos. Probamos cada una de esas condiciones por separado, como un visitante, con una fila que no es de nadie: las 869 la dejaron pasar.
+
 ### Que no entre una nueva
 
 Guarda la lista una vez y haz que cada pull request se compare con ella. En un proyecto con la [CLI de Supabase](https://supabase.com/docs/guides/local-development):
 
 ```sh
-curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.4.0/sql/policies.sql
+curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.5.0/sql/policies.sql
 supabase db start
 supabase db reset # vacía tu base local y aplica todas las migraciones, como hará la comprobación
 psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | sed '/^no RLS|realtime|messages_20/d' > supabase/policies.txt

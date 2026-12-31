@@ -22,7 +22,7 @@ psql -X -q -d DB -f sql/policies.sql
 
 In Supabase you need nothing else: paste [the file](sql/policies.sql) into the [SQL Editor](https://supabase.com/dashboard/project/_/sql/new) of your project and run it.
 
-It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner, first the functions that do not even look at who asks; the policies that trust `user_metadata`, which users of Supabase Auth [can change](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); the policies to write that do not look at who asks; and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
+It lists the tables without RLS that somebody else can reach; the views and `SECURITY DEFINER` functions that skip the policies because they read as their owner, first the functions that do not even look at who asks; the policies that trust `user_metadata`, which users of Supabase Auth [can change](https://supabase.com/docs/guides/database/postgres/row-level-security#authjwt); the policies to write that do not look at who asks; the ones that open every row to whoever comes without an identity, such as `tenant_id = current_tenant() or current_tenant() is null`; and the policies whose condition looks at no column of the row, so whoever meets it reaches every row. On a database with four mistakes:
 
 ```text
     finding     | schema |   name   |  policy   | command | roles  |                  condition
@@ -37,12 +37,14 @@ Here anybody can read the coupons, and every invoice through the view `report`. 
 
 It only reads the catalog: it changes nothing and reads none of your rows. A line is something to read, not always a mistake, and an empty list does not mean that your policies are right. The top of [`sql/policies.sql`](sql/policies.sql) says what each finding means and what is left out.
 
+We tried it on 328 public projects. We loaded into an empty database what we could of the migrations of each one, put made-up rows in its tables, and tried to see, change, delete and add them as a visitor and as somebody who had just signed up. 9,746 of those attempts worked, and the list names the table and the command of 9,523, 98%. Most of the rest are rows that a column of theirs makes public, such as `is_published = true`, and views that read with the rights of whoever asks, on a table that is on the list. It said `open anyway` 869 times, in 7 of the projects. We tried each of those conditions by itself, as a visitor, on a row that belongs to nobody: all 869 let it through.
+
 ### Keep a new one out
 
 Save the list once, and let every pull request compare with it. In a project with the [Supabase CLI](https://supabase.com/docs/guides/local-development):
 
 ```sh
-curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.4.0/sql/policies.sql
+curl -fsSL -o supabase/policies.sql https://raw.githubusercontent.com/mateopinto56-go/postgres-rls-test-kit/v0.5.0/sql/policies.sql
 supabase db start
 supabase db reset # empties your local database and applies every migration, as the check does
 psql -X -q -At -v ON_ERROR_STOP=1 -f supabase/policies.sql postgresql://postgres:postgres@127.0.0.1:54322/postgres | sed '/^no RLS|realtime|messages_20/d' > supabase/policies.txt
