@@ -246,6 +246,9 @@ create function app.sees_5(int) returns boolean language sql stable as $$ select
 $$;
 create function app.sees_6(int) returns boolean language sql stable as $$ -- it was coalesce($1 = app.team(), true)
 select $1 = app.team() $$;
+create function app.sees_7(int) returns boolean language sql stable as $$ select coalesce($1 = (app.jwt() ->> 'team')::int, true) $$;
+create function app.my_uuid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
+create function app.sees_8(uuid) returns boolean language sql stable as $$ select coalesce($1 = app.my_uuid(), true) $$;
 create function app.shown(int) returns boolean language sql stable as $$ select $1 > 0 $$;
 create policy side_1 on t using (id = app.team() or app.team() is null);
 create policy side_2 on t for select using ((select app.uid()) is not null or owner_id = app.uid());
@@ -255,6 +258,8 @@ create policy side_5 on t for update using (owner_id = app.uid()) with check (co
 create policy side_6 on t for select using (app.sees(id));
 create policy side_7 on t for select using (id = 1 or app.role() = 'service_role' or app.team() is null);
 create policy side_8 on t for select using (app.sees_4(id));
+create policy side_9 on t for select using (app.sees_7(id));
+create policy side_10 on t for select using (app.sees_8(owner_id));
 create policy fine_32 on t for select using (id = app.team() or owner_id is null);
 create policy fine_33 on t for select using (owner_id = app.uid() or (app.team() is null and id = 1));
 create policy fine_34 on t for select using (id = app.team() and app.team() is not null);
@@ -375,6 +380,7 @@ whole role|public|t|role_8|select|public
 every row|public|t|true_1|select|app_anon
 every row|public|t|true_2|update|app_user
 open anyway|public|t|side_1|all|public
+open anyway|public|t|side_10|select|public
 open anyway|public|t|side_2|select|public
 open anyway|public|t|side_3|select|public
 open anyway|public|t|side_4|select|public
@@ -382,6 +388,7 @@ open anyway|public|t|side_5|update|public
 open anyway|public|t|side_6|select|public
 open anyway|public|t|side_7|select|public
 open anyway|public|t|side_8|select|public
+open anyway|public|t|side_9|select|public
 all or nothing|public|t|half_1|update|public
 all or nothing|public|t|half_3|update|public
 all or nothing|public|t|uid_1|select|app_user
